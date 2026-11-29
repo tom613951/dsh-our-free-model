@@ -465,7 +465,7 @@ export async function egressFetch(url, init, send = fetch) {
       if (!executable) {
         // This sentence is the user's only answer until they install Bun, so it
         // carries the fix inline, bilingually, without an "upstream failed" wrap.
-        const error = new Error('OpenCode 免费车道推理需要本机 Bun：请安装 Bun（https://bun.sh 或 npm i -g bun）后重试，或把 Bun 可执行文件路径写入 OUR_FREE_MODEL_BUN 环境变量。/ Install Bun or set OUR_FREE_MODEL_BUN to its executable path (OUR_FREE_MODEL_FREE_TRANSPORT=node restores the legacy transport).')
+        const error = new Error('OpenCode 免费车道推理需要本机 Bun：请安装 Bun（https://bun.sh 或 npm i -g bun）后重试，或把 Bun 可执行文件路径写入 OUR_FREE_MODEL_BUN 环境变量。安装 Bun 后上游仍可能以 403 地区限制或 429 免费额度拒绝；这属于另一层状态。/ Install Bun or set OUR_FREE_MODEL_BUN to its executable path (OUR_FREE_MODEL_FREE_TRANSPORT=node restores the legacy transport). Installing Bun may not be sufficient: the upstream can still return a 403 region refusal or a 429 free-quota refusal.')
         error.laneConfig = true
         throw error
       }
@@ -717,6 +717,7 @@ export async function startEgressRelay({ config, dataDir, log = () => {}, onDead
     }
     outlet = { kind: 'url', url: parsed }
   } else {
+    const subscriptionIntervalSeconds = normalizeSubscriptionInterval(cfg.subscriptionIntervalSeconds)
     const binary = findMihomoBinary(cfg.mihomoPath)
     const dir = path.join(dataDir, 'egress')
     fs.mkdirSync(dir, { recursive: true })
@@ -731,6 +732,7 @@ export async function startEgressRelay({ config, dataDir, log = () => {}, onDead
     const configPath = path.join(dir, 'mihomo.yaml')
     fs.writeFileSync(configPath, renderMihomoConfig({
       subscription: url,
+      subscriptionIntervalSeconds,
       mixedPort,
       apiPort,
       secret,
@@ -1292,7 +1294,16 @@ function sameSecret(given, expected) {
  * same way the relay key protects the loopback port in front of it: a listener
  * every local process can borrow is a listener that will be borrowed.
  */
-export function renderMihomoConfig({ subscription, mixedPort, apiPort, secret, auth, logFile }) {
+/** Subscription refresh cadence in seconds; health-check cadence stays separate. */
+export function normalizeSubscriptionInterval(value = 86400) {
+  if (!Number.isInteger(value) || value < 60 || value > 604800) {
+    throw new RangeError('subscription refresh interval must be an integer from 60 to 604800 seconds')
+  }
+  return value
+}
+
+export function renderMihomoConfig({ subscription, subscriptionIntervalSeconds, mixedPort, apiPort, secret, auth, logFile }) {
+  const interval = normalizeSubscriptionInterval(subscriptionIntervalSeconds)
   return [
     '# Managed by dsh-our-free-model. Edits are overwritten on the next sync.',
     `mixed-port: ${mixedPort}`,
@@ -1315,7 +1326,7 @@ export function renderMihomoConfig({ subscription, mixedPort, apiPort, secret, a
     '  egress:',
     '    type: http',
     `    url: ${JSON.stringify(subscription)}`,
-    '    interval: 86400',
+    `    interval: ${interval}`,
     '    path: ./egress-provider.yaml',
     '    health-check:',
     '      enable: true',

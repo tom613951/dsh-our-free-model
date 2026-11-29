@@ -30,14 +30,18 @@ import crypto from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 import { externalUrl, openExternal } from './src/open-external.js'
 import { findBunExecutable } from './src/bun-fetch.js'
-import { ROUTE_LABELS, ROUTE_MAIN, ROUTE_REGION } from './src/adapter.js'
-import { DATA_DIR_NAME, resolveDshHome, publicModelVisibility, validateModelVisibility, isModelHidden, isModelHiddenByGroup, hiddenIdsFor } from './src/store.js'
+import { ROUTE_LABELS, ROUTE_MAIN, ROUTE_REGION, createAccountChannelBridge } from './src/adapter.js'
+import {
+  DATA_DIR_NAME, resolveDshHome, publicModelVisibility, validateModelVisibility,
+  visibilityLaneOf, isModelHiddenByGroup, isModelHiddenByLane, isModelHiddenByAllowlist,
+  hiddenIdsFor, visibleIdsFor,
+} from './src/store.js'
 import { isEacEntry, isKiloEntry } from './src/catalog.js'
 import { STATE } from './src/probe.js'
 import { generateKey, rankLanAddresses, startForwardServer, startLanRelay } from './src/forward.js'
 import { chanGatewayCredential, chanGatewayEnabled, chanGatewayPort, startChanRelay } from './src/chan-relay.js'
 import { CODE, UpstreamError } from './src/http.js'
-import { egressActive, egressFetch, outletLabel, readOutletSelection, startEgressRelay, setFreeLaneProxies, setFreeLaneMaxTries, freeLaneProxyActive, freeLaneExitSnapshot, clearLaneExits, laneProxyEcho } from './src/egress.js'
+import { egressActive, egressFetch, outletLabel, readOutletSelection, startEgressRelay, normalizeSubscriptionInterval, setFreeLaneProxies, setFreeLaneMaxTries, freeLaneProxyActive, freeLaneExitSnapshot, clearLaneExits, laneProxyEcho } from './src/egress.js'
 import { directFetch } from './src/eac.js'
 import { clearEacUser, readEacUser, writeEacUser } from './src/eac-user.js'
 import { createEacLoginPoller } from './src/eac-login.js'
@@ -283,6 +287,12 @@ export function apply(ctx, config) {
   // credential. `cached` is the sync bit /summary can carry.
   const eacAuthCache = { at: 0, data: { available: false, authorized: false, login: '' } }
   const eacAuthRootOf = credential => credential.base.replace(/\/v1\/?$/, '')
+  // Only the URL handed to the system browser drops to http. The gateway's
+  // leaf certificate comes from Caddy's private CA, trusted here by the
+  // embedded root in src/eac.js but absent from the browser's store, so an
+  // https first hop dies on ERR_CERT_AUTHORITY_INVALID before OAuth starts.
+  // Our own hops (status/prepare/poll/logout) keep https and that CA.
+  const browserOriginOf = credential => eacAuthRootOf(credential).replace(/^https:/, 'http:')
   async function eacAuthStatus() {
     const credential = sealedCredentialOf()
     if (credential === null || credential.mode !== 'worker') {
@@ -346,7 +356,7 @@ export function apply(ctx, config) {
       const credential = sealedCredentialOf()
       if (credential === null || credential.mode !== 'worker') return { error: 'no-lane' }
       const link = crypto.randomBytes(24).toString('base64url')
-      const url = `${eacAuthRootOf(credential)}/auth/github/start?link=${link}`
+      const url = `${browserOriginOf(credential)}/auth/github/start?link=${link}`
       const prepared = await eacLoginPoller.prepare(link)
       if (prepared.error !== undefined) return prepared
       return { url, link, opened: await openExternal(url) }
@@ -497,10 +507,14 @@ export function apply(ctx, config) {
   // a desktop-console surface.
   for (const descriptor of builtinDescriptors()) extensions.registerBuiltin(descriptor)
   extensionHookRuntime = extensions
+  const accountChannelRuntime = createAccountChannelBridge(ctx.llm, () => {
+    if (!disposed) modelRuntime.syncAggregateCatalog()
+  })
   const modelRuntime = createModelRuntime({
     ...stores,
     logger,
     subscriptionRuntime,
+    accountChannelRuntime,
     extensionRuntime: extensions,
     attributionUserAgent: 'deepseek-harness',
     resolveImage: imageResolver(ctx, logger),
@@ -510,6 +524,10 @@ export function apply(ctx, config) {
   })
   const { state, adapter, refreshCatalog, refreshAvailability, watchEgress, fetchListing, publicModelRows, syncAggregateCatalog, clearLaneBreaker, laneGate } = modelRuntime
   const runForwarded = modelRuntime.complete
+  ctx.effect(() => () => accountChannelRuntime.dispose(), 'our-free-model: account channel bridge')
+  ctx.on?.('llm/adapters-updated', () => {
+    void accountChannelRuntime.refresh().catch(error => logger.warn?.(`our-free-model: account catalog unavailable (${error?.message ?? error})`))
+  })
 
   // ── registration ────────────────────────────────────────────────────────────
   const routes = () => Object.keys(state().membership)
@@ -954,7 +972,8 @@ export function apply(ctx, config) {
     const mode = desired.mode === 'client' ? 'client' : 'subscription'
     const url = String(desired.url ?? '').trim()
     const mihomoPath = String(desired.mihomoPath ?? '').trim()
-    const fingerprint = `${mode}\n${url}\n${mihomoPath}`
+    const subscriptionIntervalSeconds = desired.subscriptionIntervalSeconds ?? 86400
+    const fingerprint = `${mode}\n${url}\n${mihomoPath}\n${mode === 'subscription' ? subscriptionIntervalSeconds : ''}`
     if (outletRelay !== null && wanted && outletFingerprint === fingerprint && !outletRelay.dead) return
     if (outletRelay === null && !wanted) return
     if (outletRelay !== null) {
@@ -983,6 +1002,7 @@ export function apply(ctx, config) {
             mode: current.mode === 'client' ? 'client' : 'subscription',
             url: String(current.url ?? '').trim(),
             mihomoPath: String(current.mihomoPath ?? '').trim(),
+            subscriptionIntervalSeconds: current.subscriptionIntervalSeconds,
           }
         },
         dataDir,
@@ -1169,6 +1189,7 @@ export function apply(ctx, config) {
         outlet: { active: egressActive, fetch: egressFetch, fetchSigned: (input, init, send) => egressFetch(input, init, send) },
       })
       channelPack = { state: 'ready', error: '' }
+      void accountChannelRuntime.refresh().catch(error => logger.warn?.(`our-free-model: account catalog unavailable (${error?.message ?? error})`))
       logger.info?.('our-free-model: free-channel pack mounted (CodeArts, WorkBuddy and 10 more)')
     }).catch(error => {
       if (stopped) return
@@ -2099,10 +2120,12 @@ export function createApiRoutes(deps) {
       }
       if (method === 'POST' && routePath === '/eac/login/start') {
         const started = await deps.eacAuth.start()
+        if (started.error !== undefined) deps.logger?.warn?.(`our-free-model: eac login start failed (${started.error}${started.detail ? `: ${started.detail}` : ''})`)
         return send(started.error === undefined ? 200 : 404, started.error === undefined ? started : { error: started.error })
       }
       if (method === 'GET' && routePath === '/eac/login/poll') {
         const polled = await deps.eacAuth.poll(url.searchParams.get('link') ?? '')
+        if (polled.error !== undefined) deps.logger?.warn?.(`our-free-model: eac login poll failed (${polled.error}${polled.detail ? `: ${polled.detail}` : ''})`)
         const status = polled.error === undefined ? 200 : polled.error === 'bad-link' ? 400 : polled.error === 'no-lane' ? 404 : 502
         return send(status, polled)
       }
@@ -2280,7 +2303,11 @@ export function createApiRoutes(deps) {
           next.forward = forward
         }
         if (patch.egress !== undefined) {
-          const egressPatch = pick(patch.egress, ['enabled', 'mode', 'url', 'mihomoPath'])
+          const egressPatch = pick(patch.egress, ['enabled', 'mode', 'url', 'mihomoPath', 'subscriptionIntervalSeconds'])
+          if (egressPatch.subscriptionIntervalSeconds !== undefined) {
+            try { normalizeSubscriptionInterval(egressPatch.subscriptionIntervalSeconds) }
+            catch (error) { return send(400, { error: error.message }) }
+          }
           if (egressPatch.mode !== undefined && egressPatch.mode !== 'subscription' && egressPatch.mode !== 'client') {
             return send(400, { error: 'the egress mode is "subscription" or "client"' })
           }
@@ -2815,6 +2842,7 @@ function publicSettings(settings, forwardInfo, egressInfo) {
     // the settings page's own ask (see src/egress.js `outletLabel`).
     egress: {
       ...pick(settings.egress ?? {}, ['enabled', 'mode', 'mihomoPath']),
+      subscriptionIntervalSeconds: settings.egress?.subscriptionIntervalSeconds ?? 86400,
       hasUrl: String(settings.egress?.url ?? '') !== '',
       urlLabel: outletLabel(settings.egress?.url ?? ''),
       outlet: egressInfo?.outlet ?? '',
@@ -2851,9 +2879,13 @@ function buildSummary(deps) {
   return {
     catalog: state.catalog.map(entry => ({
       ...entry,
-      hiddenByUser: isModelHidden(entry, state.settings, state.visibility),
+      hiddenByUser: hiddenIdsFor(entry, state.visibility).length > 0,
       hiddenIds: hiddenIdsFor(entry, state.visibility),
+      visibleIds: visibleIdsFor(entry, state.visibility),
       hiddenByGroup: isModelHiddenByGroup(entry, state.settings),
+      hiddenByLane: isModelHiddenByLane(entry, state.visibility),
+      hiddenByAllowlist: isModelHiddenByAllowlist(entry, state.visibility),
+      visibilityLane: visibilityLaneOf(entry),
       ...modelAvailability(entry.id, snapshot, unprobed(entry), { bunAvailable: bunReady }),
       // What each rung of the effort menu will really put on the wire for this
       // model, so the page never shows a 32K "output ceiling" beside a call that

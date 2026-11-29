@@ -357,7 +357,8 @@ try {
   assert.deepEqual(intlHmodel.efforts, ['high', 'max', 'low'])
   assert.equal(intlHmodel.defaultEffort, 'max')
   assert.equal(intlHmodel.supportsDisable, true)
-  assert.equal(qoderDisplayName(intlHmodel), 'HungerG · 免费')
+  assert.equal(qoderDisplayName(intlHmodel), 'HungerG · 快照 x0（仅参考）')
+  assert.equal(qoderDisplayName(intlHmodel, QODER.catalogSnapshotDate), 'HungerG · 快照 x0（2026-09-21，仅参考）')
 
   const cnHmodel = QODER_CN.fallbackModels.find((m) => m.id === 'hmodel')
   assert.ok(cnHmodel !== undefined, 'QODER_CN.fallbackModels must include hmodel')
@@ -367,7 +368,7 @@ try {
   assert.deepEqual(cnHmodel.efforts, ['high', 'max', 'low'])
   assert.equal(cnHmodel.defaultEffort, 'max')
   assert.equal(cnHmodel.supportsDisable, true)
-  assert.equal(qoderDisplayName(cnHmodel), 'HungerG · 免费')
+  assert.equal(qoderDisplayName(cnHmodel, QODER_CN.catalogSnapshotDate), 'HungerG · 快照 x0（2026-09-27，仅参考）')
 
   assert.equal(
     QODER.fallbackModels.some((m) => m.id === 'HungerG'),

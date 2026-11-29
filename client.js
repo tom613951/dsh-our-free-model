@@ -60,6 +60,7 @@ window.__ModuleLoader__.load({
         'hint.listed': '来自渠道目录，未做逐模型推理测试；不代表对话或工具调用成功。',
         'hint.region': '该模型按出口地区放行。开启网络代理后，插件会在下一次探测自动把它移入可用分组。',
         'hint.unknown': '尚未探测，默认保持可达。',
+        'hint.transportUnavailable': '本机传输未就绪；这不等于上游模型拒绝。安装或修复本机传输后重新测试。',
         'hint.hidden': '探测显示网关点名了它却不路由它，因此已从模型选择器中移除；某一次探测重新通过，它会自己回来。',
         'hint.sharedBudget': '该模型思考不可关闭：思考与可见回答共用同一份额度，档位越低留给正文的越少。',
         'tag.vision': '视觉',
@@ -209,6 +210,8 @@ window.__ModuleLoader__.load({
         'egress.urlClearWarn': '清除本机保存的订阅 / 代理地址，并关闭出口',
         'egress.mihomoPath': 'mihomo 路径',
         'egress.mihomoHint': '订阅模式留空则自动查找本机 mihomo（如 Clash Verge）。',
+        'egress.subscriptionInterval': '订阅刷新间隔（秒）',
+        'egress.subscriptionIntervalHint': '60–604800 秒，默认 86400 秒（24 小时）；不改变节点健康检查间隔。',
         'egress.apply': '应用',
         'egress.active': '出口生效中',
         'egress.inactive': '未启用',
@@ -299,6 +302,42 @@ window.__ModuleLoader__.load({
         'visibility.unlisted': '未公开模型',
         'visibility.groupHidden': '整组已隐藏，请先关闭上方的整组隐藏开关。',
         'visibility.hint': '隐藏仅影响模型选择器和网关清单，不影响历史会话；仍可在这里恢复显示。',
+        'visibility.policyTitle': '批量可见性',
+        'visibility.policySummary': '{hidden} 个车道被隐藏；白名单模式只展示已选模型。',
+        'visibility.blocklist': '全部展示，仅排除已隐藏项',
+        'visibility.allowlist': '只展示已选模型',
+        'visibility.allowlistConfirm': '把当前可见的 {n} 个模型设为白名单？之后新发现的模型会保持隐藏，直到你在卡片上主动选中。',
+        'visibility.allowlistOn': '已切换到白名单：当前可见的 {n} 个模型将成为初始白名单。',
+        'visibility.allowlistLimit': '当前目录超过 1000 项，不能安全创建白名单。请先使用车道隐藏缩小范围。',
+        'visibility.onlyLane': '只展示此车道',
+        'visibility.onlyLaneConfirm': '只展示“{lane}”的 {n} 个模型，并隐藏其它车道？历史精确隐藏项仍会保持隐藏。',
+        'visibility.hideLane': '隐藏此车道',
+        'visibility.showLane': '恢复此车道',
+        'visibility.laneHidden': '按车道隐藏',
+        'visibility.notSelected': '不在白名单',
+        'visibility.selectedBlocked': '已选入白名单，但仍被精确隐藏或其它规则阻止。',
+        'visibility.lane.free': '匿名免费',
+        'visibility.lane.kilo': 'Kilo',
+        'visibility.lane.eac': 'EAC',
+        'visibility.lane.aggregate': '聚合',
+        'visibility.lane.subscription': '订阅账号',
+        'visibility.lane.combo': '组合链',
+        'visibility.lane.account': '渠道账号',
+        'visibility.lane.extension': '扩展',
+        'effect.live': '即时',
+        'effect.live.hint': '保存后立即刷新模型目录和选择器。',
+        'effect.nextRequest': '下一次请求',
+        'effect.nextRequest.hint': '从下一次推理或探测开始使用；正在进行的请求保持旧值。',
+        'effect.nextCycle': '下一周期',
+        'effect.nextCycle.hint': '现有定时器在下一次运行时读取新值。',
+        'effect.reconnect': '需重新连接',
+        'effect.reconnect.hint': '保存后会重建监听器；已连接客户端可能需要重新连接。',
+        'effect.nextConnection': '新连接生效',
+        'effect.nextConnection.hint': '新建连接会使用新线路；已经建立的流不会被迁移。',
+        'effect.futureAction': '后续操作生效',
+        'effect.futureAction.hint': '影响之后的安装、检查或自动处理；当前已运行内容保持不变。',
+        'effect.hostDefined': '由宿主决定',
+        'effect.hostDefined.hint': '宿主会说明更新可热重载还是必须重启；以页面当前提示为准。',
         'routing.capacity': '链路能力交集',
         'routing.capacityUnavailable': '暂时无法读取链路能力交集，请重试。',
         'pref.interval': '自动刷新间隔（分钟）',
@@ -590,6 +629,36 @@ window.__ModuleLoader__.load({
         'eac.tankLabel': '协付池压力',
         'chan.title': 'EAC router',
         'chan.sub': '账号渠道',
+        'chan.backup.title': '账号备份',
+        'chan.backup.export': '导出账号备份',
+        'chan.backup.import': '导入账号备份',
+        'chan.backup.note': '备份 JSON 含明文登录凭据，可用于迁移账号、模型开关和积分锁定设置。请仅保存在可信位置，勿上传、分享或提交到代码仓库。文件上限 8 MiB。',
+        'chan.backup.confirm': '导入会整体替换当前渠道账号、模型开关和备份中的积分锁定设置，不会合并。仅导入可信的备份；其中包含明文登录凭据。继续？',
+        'chan.backup.tooBig': '备份文件超过 8 MiB，未导入或导出。',
+        'chan.backup.invalidJson': '无法读取备份 JSON，请检查文件内容和格式。',
+        'chan.backup.exportFailed': '账号备份导出失败，请检查渠道连接后重试。',
+        'chan.backup.importFailed': '账号备份导入失败，请检查备份格式、版本和渠道连接后重试。',
+        'chan.backup.exported': '已开始下载账号备份。',
+        'chan.backup.exportWarnings': '{count} 条凭据未能导出，对应账号可能需要重新登录。',
+        'chan.backup.imported': '已导入 {accounts} 个账号、{credentials} 条凭据。',
+        'chan.backup.importWarnings': '过期账号 {expired} 个，缺失凭据账号 {missing} 个，跳过凭据 {skipped} 条；部分账号可能需要重新登录。',
+        'chan.name.qodercn': 'Qoder 中国版',
+        'chan.org.youdao': '有道',
+        'chan.org.alibaba': '阿里系',
+        'chan.org.bytedance': '字节',
+        'chan.org.iflytek': '讯飞',
+        'chan.org.sensetime': '商汤',
+        'chan.org.zhipu': '智谱',
+        'chan.note.lobsterai': '龙虾 · 每日签到积分',
+        'chan.note.qoder': '每日 100 Credits，加密推理端点',
+        'chan.note.qodercn': '中国版端点与模型池',
+        'chan.note.trae': '手机号登录',
+        'chan.note.cline': 'Cline 账号免费额度',
+        'chan.note.loomy': '微信扫码，或短信验证码备用',
+        'chan.note.raccoon': '手机号登录',
+        'chan.note.minimax': '设备码 + PKCE，每日签到',
+        'chan.note.zcode': '浏览器登录（需本机可开浏览器）',
+        'chan.note.gemini': '本地回调 OAuth 免费线',
         'chan.search': '搜索渠道、厂商或 ID',
         'chan.filterStatus': '连接状态',
         'chan.filterAll': '全部',
@@ -620,6 +689,10 @@ window.__ModuleLoader__.load({
         'chan.enabled': '已启用',
         'chan.act.enable': '启用',
         'chan.act.disable': '停用',
+        'chan.act.moveUp': '上移',
+        'chan.act.moveDown': '下移',
+        'chan.act.moveUpHint': '上移，提高该账号的使用优先级',
+        'chan.act.moveDownHint': '下移，降低该账号的使用优先级',
         'chan.expires.never': '长效',
         'chan.disabled': '已停用',
         'chan.login.title': '登录 {name}',
@@ -631,6 +704,8 @@ window.__ModuleLoader__.load({
         'chan.login.expired': '等待超时，请重新发起登录。',
         'chan.login.done': '已接入：{login}',
         'chan.login.failed': '登录未完成：{reason}',
+        'chan.login.manualHint': '如果浏览器跳转后显示「无法访问 localhost」：把地址栏里那条完整链接粘贴到这里，点提交即可完成登录（云端/容器部署用）。',
+        'chan.login.manualSubmit': '提交回调链接',
         'chan.test.ok': '连接正常（{ms} ms）',
         'chan.test.failed': '测试失败：{reason}',
         'chan.claim.result': '已领取 {count} 个账号，共 {credit} 积分。',
@@ -646,6 +721,9 @@ window.__ModuleLoader__.load({
         'chan.model.disableAll': '全部关闭',
         'chan.model.enabledCount': '已开启 {enabled}/{total}',
         'chan.model.allScope': '仅操作当前渠道的全部模型',
+        'chan.model.snapshot': '模型来源：静态目录快照（{date}）。模型、倍率及免费状态可能已过期，仅供参考，不代表当前价格或实际扣费。',
+        'chan.model.refreshUnavailable': '远端目录刷新暂不可用：尚无已验证且获授权的目录请求契约。刷新账号、余额或签到不会更新此快照。请在 Qoder 官方客户端核对当前模型和价格。',
+        'chan.model.snapshotPrice': '快照参考：{name}',
         'chan.error': '操作失败：{reason}',
         'chan.confirm.delete': '移除账号 {name}？该账号的凭据会一并删除。',
         'chan.rpc.unavailable': '宿主未提供 connection 服务，渠道操作暂不可用。',
@@ -744,6 +822,7 @@ window.__ModuleLoader__.load({
         'chan.credits.quota': '剩余配额',
         'chan.credits.loaded': '已查询 {count} 个账号',
         'chan.credits.refresh': '刷新余额',
+        'chan.credits.full': '显示完整余额',
         'chan.credits.loading': '余额查询中…',
         'chan.credits.failed': '余额查询失败：{reason}',
         'chan.credits.partial': '{count} 个账号未能查询余额，请展开账号查看原因并重试。',
@@ -980,6 +1059,16 @@ window.__ModuleLoader__.load({
         'routing.savedBody': '链路已保存。',
         'routing.failed': '保存失败',
         'routing.loadFailed': '无法读取链路设置',
+        'routing.ioExport': '导出 JSON',
+        'routing.ioImport': '导入 JSON',
+        'routing.ioNote': '组合链 JSON 只包含链路定义，不含账号、密钥或其它设置。导入会整体替换当前链路，不会合并；导入后可在列表中检查实际解析结果。',
+        'routing.ioInvalid': '无法导入：文件不是有效的组合链 JSON，或格式不符合要求。',
+        'routing.ioTooBig': '组合链 JSON 超过 2 MiB，未导入。',
+        'routing.ioExported': '已开始下载组合链 JSON。',
+        'routing.ioImported': '已导入 {n} 条组合链。',
+        'routing.ioConfirm': '导入会整体替换当前的 {n} 条组合链，不会合并，也不会改动账号、密钥或其它设置。继续？',
+        'routing.ioExportFailed': '导出组合链 JSON 失败。',
+        'routing.ioImportFailed': '导入组合链失败：{reason}',
         'routing.cancel': '取消',
         'routing.edit': '编辑',
         'routing.delete': '删除',
@@ -1021,6 +1110,7 @@ window.__ModuleLoader__.load({
         'hint.listed': 'Listed by the channel; inference has not been tested. This does not confirm chat or tool use.',
         'hint.region': 'This model is gated by egress country. Once a proxy changes your egress, the next probe moves it into the available group by itself.',
         'hint.unknown': 'Not probed yet, so it stays reachable.',
+        'hint.transportUnavailable': 'The local transport is unavailable. This is not an upstream model verdict; repair the local transport and test again.',
         'hint.hidden': 'The gateway names it but refuses to route it, so it is out of the model picker. It returns by itself as soon as a probe gets through.',
         'hint.sharedBudget': 'Thinking cannot be switched off on this model, so thinking and the visible answer share one ceiling — a lower rung leaves the answer less room.',
         'tag.vision': 'Vision',
@@ -1071,7 +1161,7 @@ window.__ModuleLoader__.load({
         'tag.eacChannel': 'EAC lane · co-paid',
         'tag.new': 'NEW',
         'tag.newTitle': 'Just added: relayed to the EAC lane from OpenCode’s free tier.',
-        'tag.hot': '爆',
+        'tag.hot': 'HOT',
         'tag.hotTitle': 'One of the most requested free models right now.',
         'tag.fast': 'Fast',
         'tag.fastTitle': 'Quick first token and high throughput — good for long or back-to-back turns.',
@@ -1124,6 +1214,8 @@ window.__ModuleLoader__.load({
         'egress.urlClearWarn': 'Clear the stored subscription / proxy address and turn the outlet off',
         'egress.mihomoPath': 'mihomo path',
         'egress.mihomoHint': 'Leave empty in subscription mode to auto-locate a local mihomo (e.g. Clash Verge).',
+        'egress.subscriptionInterval': 'Subscription refresh interval (seconds)',
+        'egress.subscriptionIntervalHint': '60–604800 seconds; default 86400 (24 hours). Node health checks keep their own interval.',
         'egress.apply': 'Apply',
         'egress.active': 'Outlet active',
         'egress.inactive': 'Not enabled',
@@ -1260,6 +1352,42 @@ window.__ModuleLoader__.load({
         'visibility.unlisted': 'Unlisted models',
         'visibility.groupHidden': 'This group is hidden. Turn off the group switch above first.',
         'visibility.hint': 'Hiding affects the model picker and gateway listing only. Existing sessions keep working; restore visibility here.',
+        'visibility.policyTitle': 'Bulk visibility',
+        'visibility.policySummary': '{hidden} lane(s) hidden; allowlist mode advertises only selected models.',
+        'visibility.blocklist': 'Show everything except hidden items',
+        'visibility.allowlist': 'Show only selected models',
+        'visibility.allowlistConfirm': 'Use the {n} currently visible models as the allowlist? New discoveries stay hidden until you select them on a card.',
+        'visibility.allowlistOn': 'Allowlist enabled: the {n} models currently visible become the initial allowlist.',
+        'visibility.allowlistLimit': 'The current directory exceeds 1000 entries, so a complete allowlist cannot be created safely. Hide lanes first to reduce the scope.',
+        'visibility.onlyLane': 'Only this lane',
+        'visibility.onlyLaneConfirm': 'Show only the {n} models in “{lane}” and hide the other lanes? Exact hidden items stay hidden.',
+        'visibility.hideLane': 'Hide this lane',
+        'visibility.showLane': 'Show this lane',
+        'visibility.laneHidden': 'Hidden by lane',
+        'visibility.notSelected': 'Not on the allowlist',
+        'visibility.selectedBlocked': 'Selected for the allowlist, but still blocked by an exact or group rule.',
+        'visibility.lane.free': 'Anonymous free',
+        'visibility.lane.kilo': 'Kilo',
+        'visibility.lane.eac': 'EAC',
+        'visibility.lane.aggregate': 'Aggregate',
+        'visibility.lane.subscription': 'Subscriptions',
+        'visibility.lane.combo': 'Chains',
+        'visibility.lane.account': 'Channel accounts',
+        'visibility.lane.extension': 'Extensions',
+        'effect.live': 'Live',
+        'effect.live.hint': 'Saving immediately refreshes the model directory and selector.',
+        'effect.nextRequest': 'Next request',
+        'effect.nextRequest.hint': 'The next inference or probe uses the new value; in-flight requests keep the old one.',
+        'effect.nextCycle': 'Next cycle',
+        'effect.nextCycle.hint': 'The existing timer reads the new value on its next run.',
+        'effect.reconnect': 'Reconnect',
+        'effect.reconnect.hint': 'Saving rebuilds the listener; connected clients may need to reconnect.',
+        'effect.nextConnection': 'New connections',
+        'effect.nextConnection.hint': 'New connections use the new route; established streams are not moved.',
+        'effect.futureAction': 'Future actions',
+        'effect.futureAction.hint': 'Affects later installs, checks or automatic work; already-running content is unchanged.',
+        'effect.hostDefined': 'Host-defined',
+        'effect.hostDefined.hint': 'The host reports whether an update can hot reload or requires a restart; follow the current notice.',
         'routing.capacity': 'Chain capability intersection',
         'routing.capacityUnavailable': 'Cannot load chain capacities right now. Please retry.',
         'pref.interval': 'Auto-refresh interval (minutes)',
@@ -1286,7 +1414,7 @@ window.__ModuleLoader__.load({
         'ann.p2': 'The roster follows upstream: models, context lengths and capabilities are re-fetched on every refresh.',
         'ann.p3': 'Honest capability claims: anything a probe cannot confirm stays hidden, and each effort level is a real output budget.',
         'ann.n1': 'Two new models are live on the EAC lane, relayed from OpenCode’s free tier: DeepSeek V4.1 Flash Free and GLM 5.3 Flash Free.',
-        'ann.n2': 'They lead the EAC models page, marked with a red NEW / 爆 badge and a “Fast” tag.',
+        'ann.n2': 'They lead the EAC models page, marked with a red NEW / HOT badge and a “Fast” tag.',
         'ann.n3': 'Both expose real thinking levels (Low / High / Max), and DeepSeek can also switch thinking off; the level goes to the upstream as-is, not as a prompt hint.',
         'ann.s1': 'Pick any model under the “Our Free Model” group in the composer’s model selector.',
         'ann.s2': 'For harder reasoning, open the Effort menu — it sends a real budget, not a prompt hint.',
@@ -1550,6 +1678,36 @@ window.__ModuleLoader__.load({
         'eac.tankLabel': 'Co-paid pool pressure',
         'chan.title': 'EAC router',
         'chan.sub': 'Account channels',
+        'chan.backup.title': 'Account backup',
+        'chan.backup.export': 'Export account backup',
+        'chan.backup.import': 'Import account backup',
+        'chan.backup.note': 'The backup JSON contains plaintext sign-in credentials and can migrate accounts, model switches and credit lock settings. Keep it in a trusted location; do not upload, share or commit it to a repository. Maximum file size: 8 MiB.',
+        'chan.backup.confirm': 'Import replaces the current channel accounts, model switches and any credit lock settings in the backup; it does not merge them. Only import a trusted backup, which contains plaintext sign-in credentials. Continue?',
+        'chan.backup.tooBig': 'The backup exceeds 8 MiB. No backup was imported or exported.',
+        'chan.backup.invalidJson': 'Unable to read the backup JSON. Check the file contents and format.',
+        'chan.backup.exportFailed': 'Account backup export failed. Check the channel connection and try again.',
+        'chan.backup.importFailed': 'Account backup import failed. Check the backup format, version and channel connection, then try again.',
+        'chan.backup.exported': 'Account backup download started.',
+        'chan.backup.exportWarnings': '{count} credential(s) could not be exported; the affected accounts may need to sign in again.',
+        'chan.backup.imported': 'Imported {accounts} account(s) and {credentials} credential(s).',
+        'chan.backup.importWarnings': 'Expired accounts: {expired}; accounts missing credentials: {missing}; skipped credentials: {skipped}. Some accounts may need to sign in again.',
+        'chan.name.qodercn': 'Qoder China',
+        'chan.org.youdao': 'Youdao',
+        'chan.org.alibaba': 'Alibaba',
+        'chan.org.bytedance': 'ByteDance',
+        'chan.org.iflytek': 'iFlytek',
+        'chan.org.sensetime': 'SenseTime',
+        'chan.org.zhipu': 'Zhipu',
+        'chan.note.lobsterai': 'Lobster · daily check-in credits',
+        'chan.note.qoder': '100 Credits daily, encrypted inference endpoint',
+        'chan.note.qodercn': 'China endpoints and model pool',
+        'chan.note.trae': 'Phone number sign-in',
+        'chan.note.cline': 'Free quota with a Cline account',
+        'chan.note.loomy': 'Scan with WeChat, or use an SMS code',
+        'chan.note.raccoon': 'Phone number sign-in',
+        'chan.note.minimax': 'Device code + PKCE, daily check-in',
+        'chan.note.zcode': 'Browser sign-in (requires a local browser)',
+        'chan.note.gemini': 'Free OAuth lane with a local callback',
         'chan.search': 'Search channel, vendor or ID',
         'chan.filterStatus': 'Connection status',
         'chan.filterAll': 'All',
@@ -1580,6 +1738,10 @@ window.__ModuleLoader__.load({
         'chan.enabled': 'Enabled',
         'chan.act.enable': 'Enable',
         'chan.act.disable': 'Disable',
+        'chan.act.moveUp': 'Up',
+        'chan.act.moveDown': 'Down',
+        'chan.act.moveUpHint': 'Move up: raise this account’s priority',
+        'chan.act.moveDownHint': 'Move down: lower this account’s priority',
         'chan.expires.never': 'Long-lived',
         'chan.disabled': 'Disabled',
         'chan.login.title': 'Sign in to {name}',
@@ -1591,6 +1753,8 @@ window.__ModuleLoader__.load({
         'chan.login.expired': 'Timed out — please start the sign-in again.',
         'chan.login.done': 'Connected: {login}',
         'chan.login.failed': 'Sign-in did not complete: {reason}',
+        'chan.login.manualHint': 'If the browser says it cannot reach localhost: paste the full callback URL from the address bar here and submit (for remote/container deployments).',
+        'chan.login.manualSubmit': 'Submit callback URL',
         'chan.test.ok': 'Connection healthy ({ms} ms)',
         'chan.test.failed': 'Test failed: {reason}',
         'chan.claim.result': 'Claimed for {count} account(s), {credit} credits in total.',
@@ -1606,6 +1770,9 @@ window.__ModuleLoader__.load({
         'chan.model.disableAll': 'Hide all',
         'chan.model.enabledCount': 'Shown {enabled}/{total}',
         'chan.model.allScope': 'Apply to all models in this channel only',
+        'chan.model.snapshot': 'Model source: static catalog snapshot ({date}). Models, multipliers and free status may be outdated; reference only, not current prices or actual charges.',
+        'chan.model.refreshUnavailable': 'Remote catalog refresh is unavailable: a verified, authorized catalog request contract is missing. Refreshing accounts, balances or check-in does not update this snapshot. Check current models and prices in the official Qoder client.',
+        'chan.model.snapshotPrice': 'Snapshot reference: {name}',
         'chan.error': 'Action failed: {reason}',
         'chan.confirm.delete': 'Remove account {name}? Its credential is deleted with it.',
         'chan.rpc.unavailable': 'This host exposes no connection service, so channel actions are unavailable.',
@@ -1704,6 +1871,7 @@ window.__ModuleLoader__.load({
         'chan.credits.quota': 'Quota left',
         'chan.credits.loaded': '{count} accounts queried',
         'chan.credits.refresh': 'Refresh balance',
+        'chan.credits.full': 'Show full balance',
         'chan.credits.loading': 'Querying balance…',
         'chan.credits.failed': 'Balance query failed: {reason}',
         'chan.credits.partial': 'Could not query {count} accounts. Expand accounts to see the reasons and retry.',
@@ -1940,6 +2108,16 @@ window.__ModuleLoader__.load({
         'routing.savedBody': 'The chain is saved.',
         'routing.failed': 'Not saved',
         'routing.loadFailed': 'Cannot read the chain settings',
+        'routing.ioExport': 'Export JSON',
+        'routing.ioImport': 'Import JSON',
+        'routing.ioNote': 'The chain JSON contains only chain definitions, with no accounts, secrets or other settings. Import replaces every current chain rather than merging them; review the resolved models in the list afterwards.',
+        'routing.ioInvalid': 'Cannot import: the file is not valid chain JSON or does not match the required shape.',
+        'routing.ioTooBig': 'The chain JSON exceeds 2 MiB and was not imported.',
+        'routing.ioExported': 'Chain JSON download started.',
+        'routing.ioImported': 'Imported {n} chain(s).',
+        'routing.ioConfirm': 'Import will replace all {n} current chain(s) rather than merging them. Accounts, secrets and other settings are not changed. Continue?',
+        'routing.ioExportFailed': 'Could not export the chain JSON.',
+        'routing.ioImportFailed': 'Could not import the chains: {reason}',
         'routing.cancel': 'Cancel',
         'routing.edit': 'Edit',
         'routing.delete': 'Delete',
@@ -2336,6 +2514,14 @@ window.__ModuleLoader__.load({
 .ofm_navmark{width:26px;height:26px;border-radius:9px;display:grid;place-items:center;flex:none;background:linear-gradient(145deg,var(--dsw-alias-state-business-primary),color-mix(in srgb,var(--dsw-alias-state-business-primary) 42%,#3ECFA0));box-shadow:0 4px 12px color-mix(in srgb,var(--dsw-alias-state-business-primary) 40%,transparent),inset 0 1px 0 rgb(255 255 255 / 22%)}
 .ofm_navmark svg{width:16px;height:16px;fill:#fff}
 .ofm_tabs{position:relative;grid-column:1 / -1;display:flex;flex-wrap:wrap;gap:2px;padding:3px;border-radius:13px;border:1px solid color-mix(in srgb,var(--dsw-alias-border-l1) 80%,transparent);background:color-mix(in srgb,var(--dsw-alias-bg-layer-1) 62%,transparent);box-shadow:inset 0 1px 2px rgb(0 0 0 / 4%)}
+.ofm_effect{display:inline-flex;align-items:center;padding:2px 7px;border-radius:999px;border:1px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-1);font-size:10px;font-weight:650;color:var(--dsw-alias-label-secondary);white-space:nowrap}
+.ofm_policy{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:8px}
+.ofm_lane{display:grid;grid-template-columns:minmax(100px,1fr) auto auto;align-items:center;gap:6px;padding:7px 8px;border:1px solid var(--dsw-alias-border-l1);border-radius:10px;background:var(--dsw-alias-bg-layer-1)}
+.ofm_lane[data-hidden="true"]{border-color:color-mix(in srgb,var(--dsw-alias-state-warning-primary,#f0a441) 48%,var(--dsw-alias-border-l1));background:color-mix(in srgb,var(--dsw-alias-state-warning-primary,#f0a441) 7%,var(--dsw-alias-bg-layer-1))}
+.ofm_lane[data-selected="true"]{box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--dsw-alias-state-business-primary) 48%,transparent)}
+.ofm_lanename{display:flex;align-items:center;gap:6px;min-width:0;font-size:11.5px;font-weight:650}
+.ofm_lanecount{font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-tertiary);font-weight:600}
+.ofm_laneactions{display:flex;gap:5px;grid-column:1/-1}
 .ofm_tabglider{position:absolute;top:0;left:0;border-radius:10px;background:linear-gradient(150deg,color-mix(in srgb,var(--dsw-alias-bg-layer-3) 92%,transparent),color-mix(in srgb,var(--dsw-alias-bg-layer-2) 88%,transparent));box-shadow:0 3px 10px rgb(0 0 0 / 14%),inset 0 1px 0 rgb(255 255 255 / 9%);transition:transform .34s cubic-bezier(.22,.61,.36,1),width .34s cubic-bezier(.22,.61,.36,1),height .34s cubic-bezier(.22,.61,.36,1);pointer-events:none}
 .ofm_tab{position:relative;z-index:1;font:inherit;font-size:12px;font-weight:600;padding:6px 13px;border-radius:10px;border:0;background:transparent;color:var(--dsw-alias-label-secondary);cursor:pointer;white-space:nowrap;transition:color .2s ease}
 .ofm_tab[data-on="true"]{color:var(--dsw-alias-label-primary)}
@@ -3048,6 +3234,7 @@ window.__ModuleLoader__.load({
 .ofm_enginebar h2{display:flex;align-items:center;gap:9px;margin:0;font-size:18px;font-weight:650}
 .ofm_enginebar h2::before{content:"";width:9px;height:9px;border-radius:3px;flex:none;background:linear-gradient(135deg,var(--dsw-alias-state-business-primary),var(--dsw-alias-state-success-primary))}
 .ofm_engineworkspace{gap:8px}
+.ofm_enginepanel{position:static;display:flex;flex-direction:column;gap:8px;box-sizing:border-box;width:100%;max-width:none;max-height:none;min-width:0;margin:0;padding:0;border:0;background:transparent;color:inherit}
 .ofm_enginetools{display:flex;align-items:center;gap:4px;flex:none}
 .ofm_engineicon{display:inline-flex;align-items:center;justify-content:center;width:32px;height:32px;padding:0;border:1px solid var(--dsw-alias-border-l1);border-radius:6px;background:transparent;color:var(--dsw-alias-label-secondary);cursor:pointer;flex:none;transition:color .16s ease,background-color .16s ease,border-color .16s ease,transform .12s ease,box-shadow .16s ease}
 .ofm_engineicon:hover{background:var(--dsw-alias-bg-layer-3);color:var(--dsw-alias-label-primary);border-color:var(--dsw-alias-border-l2);transform:translateY(-1px)}
@@ -3055,13 +3242,13 @@ window.__ModuleLoader__.load({
 .ofm_engineicon:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:2px}
 .ofm_engineicon svg{display:block;width:16px;height:16px;transition:transform .3s ease}
 .ofm_engineicon:hover svg{transform:rotate(12deg)}
-.ofm_engineframe{display:block;width:100%;height:clamp(420px,calc(100dvh - 340px),900px);border:1px solid var(--dsw-alias-border-l1);border-radius:10px;background:var(--dsw-alias-bg-layer-1);color-scheme:normal;animation:ofm_engineframe_in .4s ease}
+.ofm_engineframe{display:block;width:100%;height:min(65dvh,clamp(420px,calc(100dvh - 340px),900px));border:1px solid var(--dsw-alias-border-l1);border-radius:10px;background:var(--dsw-alias-bg-layer-1);color-scheme:normal;animation:ofm_engineframe_in .4s ease}
 @keyframes ofm_engineframe_in{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
 .ofm_engineempty{display:flex;flex-direction:column;align-items:flex-start;gap:14px;padding:34px 26px;border:1px dashed var(--dsw-alias-border-l2);border-radius:10px;animation:ofm_workspaceview_in .3s ease}
 .ofm_enginestarting{display:inline-flex;align-items:center;gap:9px}
 .ofm_enginestarting::before{content:"";width:13px;height:13px;border-radius:50%;flex:none;border:2px solid color-mix(in srgb,var(--dsw-alias-state-business-primary) 32%,transparent);border-top-color:var(--dsw-alias-state-business-primary);animation:ofm_engine_spin .9s linear infinite}
 @keyframes ofm_engine_spin{to{transform:rotate(360deg)}}
-.ofm_engineoverlay{position:fixed!important;inset:0;z-index:1900!important;display:flex!important;flex-direction:column;box-sizing:border-box;width:100%!important;max-width:none!important;min-height:0;padding:12px 16px;background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);gap:10px;animation:ofm_engineoverlay_in .26s cubic-bezier(.2,.9,.3,1)}
+.ofm_engineoverlay{position:fixed!important;inset:0;z-index:1900!important;display:flex!important;flex-direction:column;box-sizing:border-box;width:100%!important;height:100dvh;max-width:none!important;min-height:0;padding:12px 16px;background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);gap:10px;animation:ofm_engineoverlay_in .26s cubic-bezier(.2,.9,.3,1)}
 @keyframes ofm_engineoverlay_in{from{opacity:0;transform:scale(.985)}to{opacity:1;transform:none}}
 .ofm_engineoverlay .ofm_enginebar{flex:none}
 .ofm_engineoverlay .ofm_engineframe{height:100%;min-height:0;flex:1}
@@ -3217,14 +3404,26 @@ window.__ModuleLoader__.load({
 
     function useAsync(loader, deps) {
       const [state, setState] = useState({ status: 'loading', data: undefined, error: '' })
-      const run = useCallback(() => {
-        let alive = true
+      const owner = useRef(null)
+      const latest = useRef(null)
+      const run = useCallback(async () => {
+        if (owner.current !== run) return
+        const request = {}
+        latest.current = request
         setState(current => ({ ...current, status: 'loading' }))
-        loader().then(data => { if (alive) setState({ status: 'ready', data, error: '' }) })
-          .catch(error => { if (alive) setState({ status: 'error', data: undefined, error: String(error?.message ?? error) }) })
-        return () => { alive = false }
+        try {
+          const data = await loader()
+          if (latest.current === request) setState({ status: 'ready', data, error: '' })
+        } catch (error) {
+          if (latest.current === request) setState({ status: 'error', data: undefined, error: String(error?.message ?? error) })
+        }
       }, deps)
-      useEffect(() => run(), [run])
+      useEffect(() => {
+        owner.current = run
+        void run()
+        // Cleanup owns manual reloads too, including callbacks retained by an old dependency set.
+        return () => { owner.current = null; latest.current = null }
+      }, [run])
       return { ...state, reload: run }
     }
 
@@ -3254,8 +3453,13 @@ window.__ModuleLoader__.load({
     }
 
     /** Format a balance with the formatter its declared unit calls for. */
-    function balanceText(value, capability, locale) {
+    function balanceText(value, capability, locale, full = false) {
       if (capability?.unit === 'dollars') return money(value, locale)
+      if (full) {
+        const number = Number(value)
+        if (!Number.isFinite(number)) return '—'
+        return number.toLocaleString(String(locale).toLowerCase().startsWith('zh') ? 'zh-CN' : 'en-US', { maximumFractionDigits: 6 })
+      }
       return kilo(value)
     }
 
@@ -3664,6 +3868,30 @@ window.__ModuleLoader__.load({
         props.children)
     }
 
+    const EFFECT_LABEL = t => ({
+      live: t('effect.live'),
+      nextRequest: t('effect.nextRequest'),
+      nextCycle: t('effect.nextCycle'),
+      reconnect: t('effect.reconnect'),
+      nextConnection: t('effect.nextConnection'),
+      futureAction: t('effect.futureAction'),
+      hostDefined: t('effect.hostDefined'),
+    })
+    const EFFECT_HINT = t => ({
+      live: t('effect.live.hint'),
+      nextRequest: t('effect.nextRequest.hint'),
+      nextCycle: t('effect.nextCycle.hint'),
+      reconnect: t('effect.reconnect.hint'),
+      nextConnection: t('effect.nextConnection.hint'),
+      futureAction: t('effect.futureAction.hint'),
+      hostDefined: t('effect.hostDefined.hint'),
+    })
+    const EffectBadge = ({ t, kind }) => h('span', {
+      className: 'ofm_effect',
+      title: EFFECT_HINT(t)[kind] ?? '',
+      'aria-label': `${EFFECT_LABEL(t)[kind] ?? kind}: ${EFFECT_HINT(t)[kind] ?? ''}`,
+    }, EFFECT_LABEL(t)[kind] ?? kind)
+
     function Panel(props) {
       return h('div', { className: 'ofm_panel' },
         props.title === undefined ? null : h('div', { className: 'ofm_paneltitle' }, props.title, props.hint === undefined ? null : h('span', { className: 'ofm_sec_hint' }, props.hint)),
@@ -3760,6 +3988,8 @@ window.__ModuleLoader__.load({
       const manual = m.availabilitySource === 'manual'
       const stateKey = `state.${m.availability}`
       const dim = !listed && m.availability !== 'available'
+      const blockedByBroadRule = m.hiddenByGroup === true || m.hiddenByLane === true
+      const visibleChoice = m.hiddenByUser !== true && m.hiddenByAllowlist !== true && !blockedByBroadRule
       const rung = (m.budgets ?? []).find(row => row.isDefault === true)
       // A model that declares its own thinking levels shows them beside the
       // ceiling tag, so the card names what the composer's Effort menu offers.
@@ -3810,6 +4040,8 @@ window.__ModuleLoader__.load({
         h('div', { className: 'ofm_id', title: m.id }, m.label ?? m.id),
         h('div', { className: 'ofm_tags' },
           m.hiddenByUser === true ? h('span', { className: 'ofm_tag' }, t('visibility.hidden')) : null,
+          m.hiddenByAllowlist === true ? h('span', { className: 'ofm_tag' }, t('visibility.notSelected')) : null,
+          m.hiddenByLane === true ? h('span', { className: 'ofm_tag' }, t('visibility.laneHidden')) : null,
           m.fast === true ? h('span', { className: 'ofm_tag fast', title: t('tag.fastTitle') }, t('tag.fast')) : null,
           h('span', { className: 'ofm_tag' }, m.vision ? t('tag.vision') : t('tag.text')),
           m.reasoning ? h('span', { className: 'ofm_tag' }, m.canDisableThinking === false ? t('tag.thinkingShared') : t('tag.thinking')) : null,
@@ -3841,6 +4073,8 @@ window.__ModuleLoader__.load({
         listed ? h('p', { className: 'ofm_note' }, t('hint.listed'))
           : manual && m.availability !== 'available' ? h('p', { className: 'ofm_note' }, m.detail || t(stateKey))
           : m.availability === 'region-blocked' ? h('p', { className: 'ofm_note' }, t('hint.region'))
+          : m.availabilityState === 'transport-unavailable'
+            ? h('p', { className: 'ofm_note' }, m.detail || t('hint.transportUnavailable'))
           : m.availability === 'unknown' ? h('p', { className: 'ofm_note' }, t('hint.unknown'))
             : m.availability === 'unavailable' ? h('p', { className: 'ofm_note', title: m.detail ?? '' }, t('hint.hidden'))
               : h('div', { className: 'ofm_metrics' },
@@ -3881,9 +4115,11 @@ window.__ModuleLoader__.load({
               t('perf.windowNote').replace('{h}', String(perf.windowHours ?? 24)))),
           perfOpen ? h(PerfCharts, { modelId: m.id, t }) : null),
         onVisibility === undefined ? null : h('div', { className: 'ofm_sec' },
-          h(Switch, { checked: m.hiddenByUser !== true, label: t('visibility.showModel'),
-            disabled: busy || m.hiddenByGroup === true, onChange: () => onVisibility(m) }),
-          m.hiddenByGroup === true ? h('p', { className: 'ofm_note' }, t('visibility.groupHidden')) : null),
+          h(Switch, { checked: visibleChoice, label: t('visibility.showModel'),
+            disabled: busy || blockedByBroadRule, onChange: () => onVisibility(m) }),
+          m.hiddenByGroup === true ? h('p', { className: 'ofm_note' }, t('visibility.groupHidden')) : null,
+          m.hiddenByLane === true ? h('p', { className: 'ofm_note' }, t('visibility.laneHidden')) : null,
+          m.hiddenByUser === true && (m.visibleIds ?? []).length > 0 ? h('p', { className: 'ofm_note' }, t('visibility.selectedBlocked')) : null),
         onBench === undefined ? null : h('div', { className: 'ofm_row' },
           h(Button, { disabled: bench?.running === true, onClick: () => onBench(m) }, bench?.running === true ? t('bench.running') : t('bench.run')),
           bench?.result === undefined ? null : h('span', { className: 'ofm_note' }, bench.result)))
@@ -4089,7 +4325,7 @@ window.__ModuleLoader__.load({
       const blocked = new Set(['throttled', 'unavailable', 'region-blocked'])
       const selectable = data.settings?.enabled === false ? 0 : rows.filter(model => {
         const state = model.availabilitySource === 'listing' ? 'unknown' : model.availability
-        return !blocked.has(state) && !model.hiddenByUser && !model.hiddenByGroup &&
+        return !blocked.has(state) && !model.hiddenByUser && !model.hiddenByGroup && !model.hiddenByLane && !model.hiddenByAllowlist &&
           (model.route === 'our-free-model' ||
             (model.route === 'our-free-model-region' && data.settings?.exposeRegionModels !== false))
       }).length
@@ -4112,13 +4348,86 @@ window.__ModuleLoader__.load({
       const available = lead(roster.filter(m => m.route === 'our-free-model'))
       const limited = lead(roster.filter(m => m.route === 'our-free-model-region'))
       const unlisted = lead(roster.filter(m => m.route !== 'our-free-model' && m.route !== 'our-free-model-region'))
+      const policy = summary.settings.visibilityPolicy ?? { mode: 'blocklist', hiddenLanes: [], visibleIds: [] }
+      const hiddenLanes = new Set(Array.isArray(policy.hiddenLanes) ? policy.hiddenLanes : [])
+      const policyVisibleIds = new Set(Array.isArray(policy.visibleIds) ? policy.visibleIds : [])
+      const laneRows = VISIBILITY_LANES.map(lane => ({
+        lane,
+        rows: summary.catalog.filter(model => model.visibilityLane === lane),
+      })).filter(group => group.rows.length > 0)
+      const savePolicy = patch => {
+        const next = { ...policy, ...patch }
+        if (Array.isArray(next.visibleIds) && next.visibleIds.length > 1000) {
+          showToast({ title: t('visibility.policyTitle'), body: t('visibility.allowlistLimit'), tone: 'warn', holdMs: 7000 })
+          return
+        }
+        onApply?.({ visibilityPolicy: next })
+      }
       const toggleModel = onApply === undefined ? undefined : model => {
         const ids = summary.settings.hiddenModelIds ?? []
         if (model.hiddenByUser === true) {
           const hidden = new Set(Array.isArray(model.hiddenIds) && model.hiddenIds.length > 0 ? model.hiddenIds : [model.id])
           return onApply({ hiddenModelIds: ids.filter(id => !hidden.has(id)) })
         }
+        if (policy.mode === 'allowlist') {
+          const selected = new Set(Array.isArray(policy.visibleIds) ? policy.visibleIds : [])
+          if (model.hiddenByAllowlist === true) {
+            for (const id of Array.isArray(model.visibleIds) && model.visibleIds.length > 0 ? model.visibleIds : [model.id]) selected.add(id)
+          } else {
+            for (const id of Array.isArray(model.visibleIds) && model.visibleIds.length > 0 ? model.visibleIds : [model.id]) selected.delete(id)
+          }
+          return savePolicy({ visibleIds: [...selected] })
+        }
         return onApply({ hiddenModelIds: ids.includes(model.id) ? ids : [...ids, model.id] })
+      }
+      const safeVisibilityConfirm = message => typeof window.confirm !== 'function' || window.confirm(message)
+      const enterAllowlist = () => {
+        const ids = [...new Set(summary.catalog.filter(model => model.route !== null).map(model => model.id))]
+        if (ids.length > 1000) {
+          showToast({ title: t('visibility.policyTitle'), body: t('visibility.allowlistLimit'), tone: 'warn', holdMs: 7000 })
+          return
+        }
+        if (!safeVisibilityConfirm(t('visibility.allowlistConfirm').replace('{n}', String(ids.length)))) return
+        savePolicy({ mode: 'allowlist', visibleIds: ids })
+        showToast({ title: t('visibility.allowlist'), body: t('visibility.allowlistOn').replace('{n}', String(ids.length)), holdMs: 4800 })
+      }
+      const onlyLane = group => {
+        const ids = group.rows.map(model => model.id)
+        if (ids.length > 1000) {
+          showToast({ title: t('visibility.policyTitle'), body: t('visibility.allowlistLimit'), tone: 'warn', holdMs: 7000 })
+          return
+        }
+        const label = VISIBILITY_LANE_LABEL(t)[group.lane]
+        if (!safeVisibilityConfirm(t('visibility.onlyLaneConfirm').replace('{lane}', label).replace('{n}', String(ids.length)))) return
+        onApply?.({
+          visibilityPolicy: {
+            ...policy,
+            mode: 'allowlist',
+            hiddenLanes: [...hiddenLanes].filter(lane => lane !== group.lane),
+            visibleIds: ids,
+          },
+          ...(group.lane === 'free' || group.lane === 'kilo'
+            ? (summary.settings.hideFreeModels === true ? { hideFreeModels: false } : {}) : {}),
+          ...(group.lane === 'eac'
+            ? (summary.settings.hideEacModels === true ? { hideEacModels: false } : {}) : {}),
+        })
+      }
+      const setLaneHidden = group => {
+        const hide = !hiddenLanes.has(group.lane)
+        const nextHidden = new Set(hiddenLanes)
+        if (hide) nextHidden.add(group.lane)
+        else nextHidden.delete(group.lane)
+        const laneIds = new Set(group.rows.map(model => model.id))
+        const nextVisible = new Set(policyVisibleIds)
+        if (hide) for (const id of laneIds) nextVisible.delete(id)
+        else if (policy.mode === 'allowlist') for (const id of laneIds) nextVisible.add(id)
+        onApply?.({
+          visibilityPolicy: { ...policy, hiddenLanes: [...nextHidden], visibleIds: [...nextVisible] },
+          ...(group.lane === 'free' || group.lane === 'kilo'
+            ? (summary.settings.hideFreeModels === true ? { hideFreeModels: false } : {}) : {}),
+          ...(group.lane === 'eac'
+            ? (summary.settings.hideEacModels === true ? { hideEacModels: false } : {}) : {}),
+        })
       }
       // 只有拿到过明确判定（网关答过 /eac/status）且未授权时才上锁：状态未知
       // 不该显示一把凭空的锁，网关不可达时本地记录仍算已授权。
@@ -4142,6 +4451,39 @@ window.__ModuleLoader__.load({
         laneNote,
         onApply === undefined ? null : h('div', { className: 'ofm_sec' },
           h('p', { className: 'ofm_note' }, t('visibility.hint')),
+          h('div', { className: 'ofm_row' },
+            h('span', { className: 'ofm_sec_title', style: { fontSize: 12.5 } }, t('visibility.policyTitle')),
+            h(EffectBadge, { t, kind: 'live' }),
+            h('span', { className: 'ofm_sec_hint' }, t('visibility.policySummary').replace('{hidden}', String(hiddenLanes.size)))),
+          h(Switch, {
+            checked: policy.mode === 'allowlist', disabled: busy,
+            label: policy.mode === 'allowlist' ? t('visibility.allowlist') : t('visibility.blocklist'),
+            onChange: () => policy.mode === 'allowlist'
+              ? savePolicy({ mode: 'blocklist' })
+              : enterAllowlist(),
+          }),
+          laneRows.length === 0 ? null : h('div', { className: 'ofm_policy', role: 'group', 'aria-label': t('visibility.policyTitle') },
+            laneRows.map(group => {
+              const selected = policy.mode === 'allowlist'
+                && group.rows.length > 0
+                && group.rows.every(model => policyVisibleIds.has(model.id))
+              return h('div', {
+                key: group.lane, className: 'ofm_lane',
+                'data-hidden': hiddenLanes.has(group.lane) ? 'true' : 'false',
+                'data-selected': selected ? 'true' : 'false',
+              },
+              h('span', { className: 'ofm_lanename' },
+                h('span', null, VISIBILITY_LANE_LABEL(t)[group.lane]),
+                h('span', { className: 'ofm_lanecount' }, String(group.rows.length)),
+                hiddenLanes.has(group.lane) ? h('span', { className: 'ofm_tag' }, t('visibility.laneHidden')) : null),
+              h('div', { className: 'ofm_laneactions' },
+                h(Button, {
+                  kind: 'ghost', disabled: busy,
+                  'aria-pressed': hiddenLanes.has(group.lane) ? 'true' : 'false',
+                  onClick: () => setLaneHidden(group),
+                }, hiddenLanes.has(group.lane) ? t('visibility.showLane') : t('visibility.hideLane')),
+                h(Button, { kind: 'ghost', disabled: busy, onClick: () => onlyLane(group) }, t('visibility.onlyLane'))))
+            })),
           h(Switch, { checked: summary.settings.hideFreeModels === true, disabled: busy,
             label: t('pref.hideFreeModels'), onChange: () => onApply({ hideFreeModels: summary.settings.hideFreeModels !== true }) }),
           h(Switch, { checked: summary.settings.hideEacModels === true, disabled: busy,
@@ -4659,6 +5001,7 @@ window.__ModuleLoader__.load({
       const lanToggle = current => ({ ...current, lan: { ...(current?.lan ?? {}), enabled: !(current?.lan?.enabled === true) } })
 
       return h(Panel, null,
+        h('div', { className: 'ofm_row' }, h(EffectBadge, { t, kind: 'reconnect' })),
         h('div', { className: 'ofm_row' },
           h(Switch, { checked: draft?.enabled === true, label: t('forward.enabled'), onChange: () => setDraft(current => ({ ...current, enabled: !(current?.enabled === true) })) }),
           h('span', { className: 'ofm_pill' }, h('span', { className: `ofm_dot ${draft?.running === true ? 'ok' : draft?.error ? 'err' : ''}` }), draft?.running === true ? t('forward.running') : t('forward.stopped'))),
@@ -4718,7 +5061,7 @@ window.__ModuleLoader__.load({
     function Egress(props) {
       const { settings, t, onApply, busy } = props
       const [draft, setDraft] = useState(settings.egress ?? {})
-      useEffect(() => setDraft(settings.egress ?? {}), [settings.egress?.enabled, settings.egress?.mode, settings.egress?.urlLabel, settings.egress?.hasUrl, settings.egress?.active, settings.egress?.error])
+      useEffect(() => setDraft(settings.egress ?? {}), [settings.egress?.enabled, settings.egress?.mode, settings.egress?.urlLabel, settings.egress?.hasUrl, settings.egress?.active, settings.egress?.error, settings.egress?.subscriptionIntervalSeconds])
       const [urlShown, setUrlShown] = useState(false)
       const [urlValue, setUrlValue] = useState('')
       const [copied, setCopied] = useState('')
@@ -4762,6 +5105,7 @@ window.__ModuleLoader__.load({
       const urlMask = draft?.hasUrl === true ? `${draft?.urlLabel ?? ''}/…` : t('egress.urlNone')
       const apply = () => {
         const patch = { enabled: draft?.enabled === true, mode: subscription ? 'subscription' : 'client', mihomoPath: String(draft?.mihomoPath ?? '') }
+        if (subscription) patch.subscriptionIntervalSeconds = Number(draft?.subscriptionIntervalSeconds ?? 86400)
         // Empty means "keep the stored address": this panel never received it,
         // so it has nothing to send back, and an empty string would read as
         // "clear it" on the receiving end.
@@ -4769,6 +5113,7 @@ window.__ModuleLoader__.load({
         onApply({ egress: patch })
       }
       return h(Panel, null,
+        h('div', { className: 'ofm_row' }, h(EffectBadge, { t, kind: 'nextConnection' })),
         h('div', { className: 'ofm_row' },
           h(Switch, { checked: draft?.enabled === true, label: t('egress.enabled'), onChange: () => setDraft(c => ({ ...c, enabled: !(c?.enabled === true) })) }),
           h('span', { className: 'ofm_pill' }, h('span', { className: `ofm_dot ${draft?.active === true ? 'ok' : draft?.error ? 'err' : ''}` }), draft?.active === true ? t('egress.active') : t('egress.inactive'))),
@@ -4794,6 +5139,10 @@ window.__ModuleLoader__.load({
         subscription ? h('div', { className: 'ofm_row' },
           field(t('egress.mihomoPath'), h('input', { className: 'ofm_input', style: { flex: 1, minWidth: 260 }, value: draft?.mihomoPath ?? '', placeholder: 'auto', onChange: e => setDraft(c => ({ ...c, mihomoPath: e.target.value })) })),
           h('span', { className: 'ofm_note' }, t('egress.mihomoHint'))) : null,
+        subscription ? h('div', { className: 'ofm_row' },
+          field(t('egress.subscriptionInterval'), h('input', { className: 'ofm_input', type: 'number', min: 60, max: 604800, step: 1,
+            value: draft?.subscriptionIntervalSeconds ?? 86400, onChange: e => setDraft(c => ({ ...c, subscriptionIntervalSeconds: e.target.value })) })),
+          h('span', { className: 'ofm_note' }, t('egress.subscriptionIntervalHint'))) : null,
         draft?.error ? h('div', { className: 'ofm_callout ofm_error' }, t('egress.error').replace('{message}', draft.error)) : null,
         h('div', { className: 'ofm_note' }, t('egress.direct')),
         running ? h('div', { className: 'ofm_row' },
@@ -4889,6 +5238,7 @@ window.__ModuleLoader__.load({
       }
 
       return h(Panel, null,
+        h('div', { className: 'ofm_row' }, h(EffectBadge, { t, kind: 'nextConnection' })),
         configured && exits.length > 0
           ? h('div', { className: 'ofm_sec', style: { gap: 6 } },
             ...exits.map((exit, index) => h('div', { className: 'ofm_row', key: `${exit.label}:${index}` },
@@ -4953,13 +5303,17 @@ window.__ModuleLoader__.load({
       return h(Panel, null,
         h('div', { className: 'ofm_row', style: { gap: 20 } },
           h(Switch, { checked: settings.enabled !== false, label: t('pref.enabled'), onChange: () => onApply({ enabled: !(settings.enabled !== false) }) }),
-          h(Switch, { checked: settings.exposeRegionModels !== false, label: t('pref.exposeRegion'), onChange: () => onApply({ exposeRegionModels: !(settings.exposeRegionModels !== false) }) })),
+          h(Switch, { checked: settings.exposeRegionModels !== false, label: t('pref.exposeRegion'), onChange: () => onApply({ exposeRegionModels: !(settings.exposeRegionModels !== false) }) }),
+          h(EffectBadge, { t, kind: 'live' })),
         h('div', { className: 'ofm_row', style: { gap: 20 } },
           h(Switch, { checked: settings.hideFreeModels === true, disabled: busy, label: t('pref.hideFreeModels'), onChange: () => onApply({ hideFreeModels: settings.hideFreeModels !== true }) }),
-          h(Switch, { checked: settings.hideEacModels === true, disabled: busy, label: t('pref.hideEacModels'), onChange: () => onApply({ hideEacModels: settings.hideEacModels !== true }) })),
+          h(Switch, { checked: settings.hideEacModels === true, disabled: busy, label: t('pref.hideEacModels'), onChange: () => onApply({ hideEacModels: settings.hideEacModels !== true }) }),
+          h(EffectBadge, { t, kind: 'live' })),
         h('div', { className: 'ofm_row' },
           field(t('pref.interval'), h('input', { className: 'ofm_input', style: { maxWidth: 100 }, value: draft?.probeIntervalMinutes ?? 15, onChange: e => setDraft(c => ({ ...c, probeIntervalMinutes: Number(e.target.value.replace(/\D/g, '')) || 0 })) })),
           field(t('pref.maxTokens'), h('input', { className: 'ofm_input', style: { maxWidth: 120 }, value: draft?.defaultMaxTokens ?? 32768, onChange: e => setDraft(c => ({ ...c, defaultMaxTokens: Number(e.target.value.replace(/\D/g, '')) || 0 })) })),
+          h(EffectBadge, { t, kind: 'nextCycle' }),
+          h(EffectBadge, { t, kind: 'nextRequest' }),
           h(Button, { kind: 'primary', disabled: busy, onClick: () => onApply({ probeIntervalMinutes: draft.probeIntervalMinutes, defaultMaxTokens: draft.defaultMaxTokens }) }, t('forward.apply'))),
         h('div', { className: 'ofm_row', style: { gap: 8 } },
           h('span', { className: 'ofm_pill' }, `${t('pref.egress')}: ${summary.egress?.ip ?? '—'}${summary.egress?.country ? ` (${summary.egress.country})` : ''}`),
@@ -5178,6 +5532,7 @@ window.__ModuleLoader__.load({
         && data.applying !== true && data.recoveryRequired !== true && data.versionMismatch !== true
       return h(Panel, null,
         h('div', { className: 'ofm_upgradecards' },
+          h(EffectBadge, { t, kind: 'hostDefined' }),
           h('span', { className: 'ofm_pill strong' }, `${t('upgrade.current')}: ${data?.current || '…'}`),
           data?.installedVersion !== undefined ? h('span', { className: 'ofm_pill' }, `${t('upgrade.installed')}: ${data.installedVersion || '…'}`) : null,
           data?.latest !== undefined && data.latest !== '' ? h('span', { className: 'ofm_pill' }, `${t('upgrade.latest')}: ${data.latest}`) : null,
@@ -5582,6 +5937,23 @@ window.__ModuleLoader__.load({
       { id: 'gemini', name: 'Gemini', org: 'Google Code Assist', accent: '#4285F4', note: '本地回调 OAuth 免费线', login: 'browser' },
     ]
 
+    // Keep the shared provider records unchanged; translate only their display copy.
+    function channelDisplay(channel, t) {
+      switch (channel.id) {
+        case 'lobsterai': return { ...channel, org: t('chan.org.youdao'), note: t('chan.note.lobsterai') }
+        case 'qoder': return { ...channel, org: t('chan.org.alibaba'), note: t('chan.note.qoder') }
+        case 'qodercn': return { ...channel, name: t('chan.name.qodercn'), org: t('chan.org.alibaba'), note: t('chan.note.qodercn') }
+        case 'trae': return { ...channel, org: t('chan.org.bytedance'), note: t('chan.note.trae') }
+        case 'cline': return { ...channel, note: t('chan.note.cline') }
+        case 'loomy': return { ...channel, org: t('chan.org.iflytek'), note: t('chan.note.loomy') }
+        case 'raccoon': return { ...channel, org: t('chan.org.sensetime'), note: t('chan.note.raccoon') }
+        case 'minimax': return { ...channel, note: t('chan.note.minimax') }
+        case 'zcode': return { ...channel, org: t('chan.org.zhipu'), note: t('chan.note.zcode') }
+        case 'gemini': return { ...channel, note: t('chan.note.gemini') }
+        default: return channel
+      }
+    }
+
     /** 与现有 RPC 的能力对应：余额、每日领取及独立签到状态分别判断。 */
     const CHANNEL_CREDITS = {
       codearts: { claim: true },
@@ -5676,6 +6048,7 @@ window.__ModuleLoader__.load({
 
     function ChannelCard(props) {
       const { channel, status, rpc, t, onError, onChanged, compact = false, pending = false } = props
+      const display = channelDisplay(channel, t)
       const [open, setOpen] = useState(null)
       const [accounts, setAccounts] = useState(undefined)
       const [models, setModels] = useState(undefined)
@@ -5686,7 +6059,20 @@ window.__ModuleLoader__.load({
       const [busy, setBusy] = useState('')
       const [notice, setNotice] = useState('')
       const [login, setLogin] = useState(null)
+      const [manualUrl, setManualUrl] = useState('')
+      const [manualBusy, setManualBusy] = useState(false)
+      const [manualError, setManualError] = useState('')
+      const [modelCatalog, setModelCatalog] = useState(undefined)
       const modelBatchPending = useRef(false)
+      const modelRequest = useRef(null)
+      if (modelRequest.current?.provider !== channel.id || modelRequest.current?.rpc !== rpc) {
+        modelRequest.current = { provider: channel.id, rpc, generation: 0 }
+      }
+      // These dates also cover an older backend without catalog provenance.
+      // They are collection dates, never the time a panel was opened/refreshed.
+      const snapshotDate = modelCatalog?.provider === channel.id && modelCatalog.value?.source === 'static-snapshot'
+        ? modelCatalog.value.snapshotDate
+        : ({ qoder: '2026-09-21', qodercn: '2026-09-27' })[channel.id]
       const [balanceError, setBalanceError] = useState('')
       const [balanceLoading, setBalanceLoading] = useState(false)
       const balancePending = useRef(null)
@@ -5721,10 +6107,16 @@ window.__ModuleLoader__.load({
         } catch (error) { setAccounts([]); onError(channel, error) }
       }, [rpc, channel.id, onError])
       const loadModels = useCallback(async () => {
+        const owner = modelRequest.current
+        if (!owner || owner.provider !== channel.id || owner.rpc !== rpc) return
+        const generation = ++owner.generation
+        const current = () => modelRequest.current === owner && owner.generation === generation
         try {
           const value = await rpc('model.list', { provider: channel.id })
+          if (!current()) return
           setModels(value?.models ?? [])
-        } catch (error) { setModels([]); onError(channel, error) }
+          setModelCatalog({ provider: channel.id, value: value?.catalog })
+        } catch (error) { if (current()) { setModels([]); onError(channel, error) } }
       }, [rpc, channel.id, onError])
       const loadCredits = useCallback(async () => {
         if (!CHANNEL_CREDITS[channel.id]?.status) return
@@ -5790,6 +6182,10 @@ window.__ModuleLoader__.load({
         window.addEventListener('ofm:channels', onEvent)
         return () => window.removeEventListener('ofm:channels', onEvent)
       }, [open, loadAccounts, loadModels, loadCredits, loadBalances])
+      useEffect(() => {
+        const owner = modelRequest.current ??= { provider: channel.id, rpc, generation: 0 }
+        return () => { if (modelRequest.current === owner) modelRequest.current = null }
+      }, [channel.id, rpc])
 
       const toggle = async fold => {
         if (open === fold) { setOpen(null); return }
@@ -5874,6 +6270,35 @@ window.__ModuleLoader__.load({
         }
       }
 
+      const submitManualCallback = async () => {
+        if (channel.id !== 'gemini' || !rpc || login === null || manualUrl.trim() === '' || manualPending.current) return
+        const owner = manualOwner.current
+        const request = {}
+        manualPending.current = request
+        const current = () => manualOwner.current === owner && manualPending.current === request
+        setManualBusy(true); setManualError('')
+        try {
+          await rpc('account.completeLogin', { accountId: login.accountId, url: manualUrl.trim() })
+          if (current()) setManualUrl('')
+        } catch (error) {
+          if (current()) setManualError(String(error?.message ?? error))
+        } finally { if (current()) { manualPending.current = null; setManualBusy(false) } }
+      }
+      const manualOwner = useRef(null)
+      const manualPending = useRef(null)
+      useEffect(() => {
+        manualOwner.current = {}
+        manualPending.current = null
+        setManualUrl(''); setManualError(''); setManualBusy(false)
+        return () => { manualOwner.current = null; manualPending.current = null }
+      }, [login?.accountId, rpc])
+      const cancelLogin = () => {
+        const accountId = login?.accountId
+        manualOwner.current = null; manualPending.current = null
+        setManualUrl(''); setLogin(null)
+        if (channel.id === 'gemini' && accountId) void rpc('account.delete', { accountId }).catch(() => {})
+      }
+
       // Poll the placeholder until its credential lands. Ten minutes matches the
       // window the pack keeps a pending login link alive for.
       useEffect(() => {
@@ -5954,6 +6379,23 @@ window.__ModuleLoader__.load({
 
       const creditFor = accountId => (credits ?? []).find(row => row.accountId === accountId)?.status ?? null
       const [expanded, setExpanded] = useState(false)
+      const [fullBalances, setFullBalances] = useState(() => {
+        try { return window.localStorage?.getItem('ofm.credits.full') === 'true' } catch { return false }
+      })
+      const toggleFullBalances = () => {
+        const next = !fullBalances
+        setFullBalances(next)
+        try { window.localStorage?.setItem('ofm.credits.full', String(next)) } catch { /* keep the preference for this card */ }
+        window.dispatchEvent?.(new Event('ofm:credits-display'))
+      }
+      useEffect(() => {
+        const sync = () => {
+          try { setFullBalances(window.localStorage?.getItem('ofm.credits.full') === 'true') } catch { /* retain the active choice */ }
+        }
+        window.addEventListener('ofm:credits-display', sync)
+        window.addEventListener('storage', sync)
+        return () => { window.removeEventListener('ofm:credits-display', sync); window.removeEventListener('storage', sync) }
+      }, [])
 
       const card = h('article', {
         className: `ofm_chan ${compact ? 'compact' : 'ofm_glass'}${status?.closed === true ? ' off' : ''}`,
@@ -5965,22 +6407,27 @@ window.__ModuleLoader__.load({
           h('span', { className: 'ofm_chanlogo', 'aria-hidden': 'true' },
             CHANNEL_ICONS[channel.id] !== undefined
               ? h('img', { src: CHANNEL_ICONS[channel.id], alt: '' })
-              : channel.name.slice(0, 2).toUpperCase()),
+              : display.name.slice(0, 2).toUpperCase()),
           h('span', { className: 'ofm_chanid' },
-            h('b', null, channel.name),
-            h('span', null, channel.org)),
+            h('b', null, display.name),
+            h('span', null, display.org)),
           h('span', { className: 'ofm_chanstate' },
             h('span', { className: `ofm_dot ${connected ? 'ok' : status?.closed === true ? 'err' : ''}` }),
             stateText)),
-        h('p', { className: 'ofm_note' }, channel.note),
+        h('p', { className: 'ofm_note' }, display.note),
+        snapshotDate ? h('p', { className: 'ofm_note', 'data-model-catalog': 'static-snapshot' },
+          t('chan.model.snapshot').replace('{date}', snapshotDate)) : null,
         h('div', { className: 'ofm_chanmeta' },
           h('span', null, `${t('chan.meta.accounts')} `, h('b', null, `${enabledCount}/${accountsCount}`)),
           h('span', null, `${t('chan.meta.models')} `, h('b', null, modelsTotal === 0 ? '—' : `${modelsTotal - modelsOff}/${modelsTotal}`)),
           creditCapability ? h('span', { className: 'ofm_credittotal' },
             `${balanceLabel} `,
             h('b', null, balanceLoading ? '…' : balancesKnown
-              ? creditCapability.quota ? t('chan.credits.loaded').replace('{count}', String((balances ?? []).filter(row => Number.isFinite(row.balance?.total)).length)) : balanceText(balancesTotal, creditCapability, t.locale)
-              : balances === undefined ? '…' : '—')) : null),
+              ? creditCapability.quota ? t('chan.credits.loaded').replace('{count}', String((balances ?? []).filter(row => Number.isFinite(row.balance?.total)).length)) : balanceText(balancesTotal, creditCapability, t.locale, fullBalances)
+              : balances === undefined ? '…' : '—')) : null,
+          creditCapability && !creditCapability.quota && creditCapability.unit !== 'dollars' ? h('button', {
+            type: 'button', className: 'ofm_minibtn', disabled: busy !== '', 'aria-pressed': fullBalances, onClick: toggleFullBalances,
+          }, t('chan.credits.full')) : null),
         compact ? h('div', { className: 'ofm_directoryactions' },
           h('span', { className: 'ofm_id' }, channel.id),
           h('button', {
@@ -6041,9 +6488,21 @@ window.__ModuleLoader__.load({
         open === 'accounts' ? h('div', { className: 'ofm_chanfold' },
           accounts === undefined ? h('div', { className: 'ofm_skel', style: { minHeight: 44 } })
             : accounts.length === 0 ? h('p', { className: 'ofm_note' }, t('chan.noAccount'))
-              : h('div', { className: 'ofm_acctlist' }, accounts.map(row => {
+              : h('div', { className: 'ofm_acctlist' }, accounts.map((row, index) => {
                 const credit = creditFor(row.id)
                 const pending = row.refreshable !== true && !Number.isFinite(row.expiresAt)
+                // 账号顺序就是自动选号与限流换号的候选优先级（见 account-pool.ts 的
+                // reorderAccounts）。面板给一对上/下按钮把这件事暴露出来：后端
+                // account.reorder 早就实现了，只是一直没有入口。
+                const moveAccount = to => accountAction(`move:${row.id}`, row.id, async () => {
+                  const ids = accounts.map(account => account.id)
+                  const from = ids.indexOf(row.id)
+                  if (from < 0 || to < 0 || to >= ids.length || to === from) return
+                  ids.splice(to, 0, ids.splice(from, 1)[0])
+                  await rpc('account.reorder', { provider: channel.id, orderedIds: ids })
+                  onChanged()
+                  await loadAccounts()
+                })
                 return h('div', { className: 'ofm_acct' + (pending ? ' pending' : ''), key: row.id },
                   h('span', { className: 'ofm_acctname', title: row.nickname ?? row.id }, row.nickname ?? row.id),
                   h('span', { className: 'ofm_acctmeta' }, row.enabled === false ? t('chan.disabled') : t('chan.enabled'), ' · ', expiryText(row, t)),
@@ -6059,11 +6518,23 @@ window.__ModuleLoader__.load({
                         : result?.error || t('chan.credits.unavailable'))
                     const reading = creditCapability.quota
                       ? (balance.packages ?? []).map(pkg => `${pkg.name} ${pkg.remaining}%`).join(' · ') || '—'
-                      : balanceText(balance.total, creditCapability, t.locale)
+                      : balanceText(balance.total, creditCapability, t.locale, fullBalances)
                     return h('span', { className: 'ofm_creditbadge strong', title: balanceLabel },
                       `${balanceLabel} ${reading}`)
                   })(),
                   h('span', { className: 'ofm_acctacts' },
+                    index > 0 ? h('button', {
+                      type: 'button', className: 'ofm_minibtn',
+                      disabled: busy !== '' || !rpc, title: t('chan.act.moveUpHint'),
+                      'aria-label': t('chan.act.moveUpHint'),
+                      onClick: () => void moveAccount(index - 1),
+                    }, t('chan.act.moveUp')) : null,
+                    index < accounts.length - 1 ? h('button', {
+                      type: 'button', className: 'ofm_minibtn',
+                      disabled: busy !== '' || !rpc, title: t('chan.act.moveDownHint'),
+                      'aria-label': t('chan.act.moveDownHint'),
+                      onClick: () => void moveAccount(index + 1),
+                    }, t('chan.act.moveDown')) : null,
                     h('button', {
                       type: 'button', className: 'ofm_minibtn', disabled: busy !== '' || !rpc,
                       onClick: () => accountAction('test:' + row.id, row.id, async () => {
@@ -6099,6 +6570,7 @@ window.__ModuleLoader__.load({
                     }, t('chan.act.delete'))))
               }))) : null,
         open === 'models' ? h('div', { className: 'ofm_chanfold' },
+          snapshotDate ? h('p', { className: 'ofm_note', role: 'status' }, t('chan.model.refreshUnavailable')) : null,
           models === undefined ? h('div', { className: 'ofm_skel', style: { minHeight: 44 } })
             : models.length === 0 ? h('p', { className: 'ofm_note' }, '—')
               : h(Fragment, null,
@@ -6120,8 +6592,10 @@ window.__ModuleLoader__.load({
                 className: 'ofm_modelrow' + (model.disabled === true ? ' off' : ''),
                 key: model.id,
               },
-                h('span', { className: 'ofm_id', title: model.id }, model.name ?? model.id),
-                model.isFree === true ? h('span', { className: 'ofm_tagpill free' }, t('chan.model.free')) : null,
+                h('span', { className: 'ofm_id', title: model.id }, snapshotDate
+                  ? t('chan.model.snapshotPrice').replace('{name}', model.name ?? model.id)
+                  : model.name ?? model.id),
+                model.isFree === true && !snapshotDate ? h('span', { className: 'ofm_tagpill free' }, t('chan.model.free')) : null,
                 model.dead === true ? h('span', { className: 'ofm_tagpill dead' }, t('chan.model.dead')) : null,
                 model.disabled === true ? h('span', { className: 'ofm_tagpill' }, t('chan.model.hidden')) : null,
                 h('button', {
@@ -6134,18 +6608,134 @@ window.__ModuleLoader__.load({
                 }, model.dead === true ? t('chan.model.restore') : model.disabled === true ? t('chan.model.on') : t('chan.model.off'))))))) : null) : null)
 
       const modal = login === null ? null : h('div', { className: 'ofm_scrim' },
-        h('div', { className: 'ofm_modal', role: 'dialog', 'aria-modal': 'true', 'aria-label': t('chan.login.title').replace('{name}', channel.name) },
-          h('div', { className: 'ofm_modalhead' }, t('chan.login.title').replace('{name}', channel.name)),
+        h('div', { className: 'ofm_modal', role: 'dialog', 'aria-modal': 'true', 'aria-label': t('chan.login.title').replace('{name}', display.name) },
+          h('div', { className: 'ofm_modalhead' }, t('chan.login.title').replace('{name}', display.name)),
           h('div', { className: 'ofm_modalbody ofm_loginbody' },
             h('div', { className: 'ofm_loginstep' }, h('b', null, '1'), h('span', null, t('chan.login.step1'))),
             h('div', { className: 'ofm_loginstep' }, h('b', null, '2'), h('span', null, t('chan.login.step2'))),
+            channel.id === 'gemini' ? h('div', { style: { display: 'grid', gap: 8, margin: '4px 0 10px' } },
+              h('p', { className: 'ofm_note' }, t('chan.login.manualHint')),
+              h('input', {
+                className: 'ofm_input',
+                type: 'password', autoComplete: 'off', maxLength: 16384,
+                'aria-label': t('chan.login.manualSubmit'),
+                value: manualUrl,
+                placeholder: 'http://localhost:42749/oauth-callback?code=...&state=...',
+                spellCheck: false,
+                onChange: e => setManualUrl(e.target.value),
+              }),
+              h('button', {
+                type: 'button', className: 'ofm_btn ghost',
+                disabled: manualBusy || manualUrl.trim() === '',
+                'aria-busy': manualBusy ? 'true' : undefined,
+                onClick: () => void submitManualCallback(),
+              }, manualBusy ? '…' : t('chan.login.manualSubmit')),
+              manualError === '' ? null : h('p', { className: 'ofm_note', role: 'alert' }, manualError),
+            ) : null,
             login.url === '' ? null : h('code', { className: 'ofm_mono', style: { wordBreak: 'break-all', whiteSpace: 'pre-wrap' } }, login.url),
             h('p', { className: 'ofm_note ofm_scanline' }, t('chan.login.waiting'))),
           h('div', { className: 'ofm_modalfoot' },
             login.url === '' ? null : h('a', { className: 'ofm_btn primary', href: login.url, target: '_blank', rel: 'noreferrer noopener' }, t('chan.login.open')),
-            h('button', { type: 'button', className: 'ofm_btn ghost', onClick: () => setLogin(null) }, t('chan.login.cancel')))))
+            h('button', { type: 'button', className: 'ofm_btn ghost', onClick: cancelLogin }, t('chan.login.cancel')))))
 
       return h(Fragment, null, card, modal)
+    }
+
+    const CHANNEL_BACKUP_MAX_BYTES = 8 * 1024 * 1024
+
+    function ChannelBackupTools({ t, rpc, enabled, onChanged }) {
+      const [busy, setBusy] = useState('')
+      const [notice, setNotice] = useState(null)
+      const input = useRef(null)
+      const pending = useRef(null)
+      const downloads = useRef(new Map())
+      useEffect(() => {
+        setBusy(''); setNotice(null)
+        return () => {
+          if (pending.current) pending.current.cancelled = true
+          pending.current = null
+          for (const [url, timer] of downloads.current) { clearTimeout(timer); URL.revokeObjectURL(url) }
+          downloads.current.clear()
+        }
+      }, [rpc])
+      // Guard before React's next render as well as while buttons are disabled.
+      // Payloads stay local to the operation; only fixed copy and counts reach UI.
+      const run = async (kind, action) => {
+        if (!enabled || !rpc || pending.current) return
+        const request = { transport: channelTransport(rpc), cancelled: false }
+        const current = () => pending.current === request && !request.cancelled
+          && sameChannelTransport(request.transport, channelTransport(rpc))
+        pending.current = request
+        setBusy(kind); setNotice(null)
+        const report = (key, values = {}, error = false) => {
+          if (current()) setNotice({ key, values, error })
+        }
+        try { await action({ current, report }) }
+        catch { report(`chan.backup.${kind}Failed`, {}, true) }
+        finally {
+          if (pending.current === request) {
+            pending.current = null
+            if (!request.cancelled) setBusy('')
+          }
+        }
+      }
+      const exportFile = () => run('export', async ({ current, report }) => {
+        const value = await rpc('backup.export', {})
+        if (!current()) return
+        if (!value?.payload || typeof value.payload !== 'object') throw new Error('invalid-backup-response')
+        const blob = new Blob([JSON.stringify(value.payload, null, 2)], { type: 'application/json' })
+        if (blob.size > CHANNEL_BACKUP_MAX_BYTES) { report('chan.backup.tooBig', {}, true); return }
+        const url = URL.createObjectURL(blob)
+        try {
+          const link = document.createElement('a')
+          link.href = url
+          link.download = `ofm-channels-${new Date().toISOString().slice(0, 10)}.json`
+          link.click()
+          const timer = setTimeout(() => { URL.revokeObjectURL(url); downloads.current.delete(url) }, 60_000)
+          downloads.current.set(url, timer)
+        } catch (error) { URL.revokeObjectURL(url); throw error }
+        report('chan.backup.exported', { warnings: Array.isArray(value.warnings) ? value.warnings.length : 0 })
+      })
+      const importFile = event => {
+        const selected = event.target.files?.[0]
+        event.target.value = ''
+        if (!selected) return
+        return run('import', async ({ current, report }) => {
+          if (selected.size > CHANNEL_BACKUP_MAX_BYTES) { report('chan.backup.tooBig', {}, true); return }
+          let payload
+          try { payload = JSON.parse(await selected.text()) }
+          catch { report('chan.backup.invalidJson', {}, true); return }
+          if (!current() || !window.confirm(t('chan.backup.confirm'))) return
+          const value = await rpc('backup.import', { payload })
+          if (!current()) return
+          const count = value => Number.isInteger(value) && value >= 0 ? value : 0
+          report('chan.backup.imported', {
+            accounts: count(value?.accountsImported), credentials: count(value?.credentialsImported),
+            expired: count(value?.expiredAccounts), missing: count(value?.missingCredentials),
+            skipped: Array.isArray(value?.skipped) ? value.skipped.length : 0,
+          })
+          onChanged()
+        })
+      }
+      const message = notice ? Object.entries(notice.values).reduce((text, [key, value]) => text.replace(`{${key}}`, String(value)), t(notice.key)) : ''
+      const warning = notice?.key === 'chan.backup.exported' && notice.values.warnings > 0
+        ? t('chan.backup.exportWarnings').replace('{count}', String(notice.values.warnings))
+        : notice?.key === 'chan.backup.imported' && (notice.values.expired + notice.values.missing + notice.values.skipped) > 0
+          ? Object.entries(notice.values).reduce((text, [key, value]) => text.replace(`{${key}}`, String(value)), t('chan.backup.importWarnings')) : ''
+      return h('section', { 'aria-label': t('chan.backup.title') },
+        h('div', { className: 'ofm_row' },
+          h('button', {
+            type: 'button', className: 'ofm_btn ghost', disabled: !enabled || busy !== '',
+            'aria-busy': busy === 'export' ? 'true' : undefined, 'aria-describedby': 'ofm-channel-backup-note', onClick: exportFile,
+          }, t('chan.backup.export')),
+          h('button', {
+            type: 'button', className: 'ofm_btn ghost', disabled: !enabled || busy !== '',
+            'aria-busy': busy === 'import' ? 'true' : undefined, 'aria-describedby': 'ofm-channel-backup-note',
+            onClick: () => { if (enabled && !pending.current) input.current?.click() },
+          }, t('chan.backup.import')),
+          h('input', { ref: input, type: 'file', hidden: true, disabled: !enabled || busy !== '', accept: '.json,application/json', onChange: importFile })),
+        h('p', { className: 'ofm_note', id: 'ofm-channel-backup-note' }, t('chan.backup.note')),
+        notice ? h('p', { className: 'ofm_note', role: notice.error ? 'alert' : 'status' }, message, warning ? ` ${warning}` : '') : null)
     }
 
     function ChannelsPage(props) {
@@ -6226,16 +6816,19 @@ window.__ModuleLoader__.load({
 
       const onError = useCallback((channel, err) => {
         const reason = String(err?.message ?? err)
-        showToast({ title: t('chan.error').replace('{reason}', reason).slice(0, 120), body: channel.name, tone: 'warn' })
+        showToast({ title: t('chan.error').replace('{reason}', reason).slice(0, 120), body: channelDisplay(channel, t).name, tone: 'warn' })
       }, [t])
 
       const stateOf = channel => !available ? 'disconnected' : statuses?.[channel.id]?.closed === true ? 'closed'
         : (statuses?.[channel.id]?.accounts?.enabled ?? 0) > 0 ? 'connected' : 'disconnected'
       const connected = CHANNEL_PROVIDERS.filter(row => stateOf(row) === 'connected').length
       const needle = query.trim().toLowerCase()
-      const rows = CHANNEL_PROVIDERS.filter(channel =>
-        (filter === '' || (statuses !== undefined || !available) && stateOf(channel) === filter)
-        && (needle === '' || `${channel.id} ${channel.name} ${channel.org}`.toLowerCase().includes(needle)))
+      const rows = CHANNEL_PROVIDERS.filter(channel => {
+        const display = channelDisplay(channel, t)
+        return (filter === '' || (statuses !== undefined || !available) && stateOf(channel) === filter)
+          && (needle === '' || `${channel.id} ${channel.name} ${channel.org} ${display.name} ${display.org}`.toLowerCase().includes(needle))
+      })
+        .sort((left, right) => Number(stateOf(right) === 'connected') - Number(stateOf(left) === 'connected'))
       const failed = !ready && pack.state === 'failed'
 
       return h('div', { className: 'ofm_page' },
@@ -6245,6 +6838,7 @@ window.__ModuleLoader__.load({
               h('h2', null, t('chan.title')),
               h('p', { className: 'ofm_pagesub' }, t('chan.sub'))),
             h('div', { className: 'ofm_pills' },
+            h(EffectBadge, { t, kind: 'live' }),
               h(Pill, { strong: true, tone: ready ? 'ok' : failed ? 'err' : 'warn' },
                 ready ? `${connected}/${CHANNEL_PROVIDERS.length} ${t('chan.state.on')}` : t('chan.state.off')),
               h(Pill, null, `${t('chan.meta.accounts')} ${statuses === undefined ? '—' : CHANNEL_PROVIDERS.reduce((sum, row) => sum + (statuses[row.id]?.accounts?.enabled ?? 0), 0)}`))),
@@ -6252,7 +6846,8 @@ window.__ModuleLoader__.load({
             h(Switch, { checked: auto.enabled === true, label: t('chan.auto.title'), onChange: () => void toggleAuto() }),
             h(Pill, { tone: auto.running === true ? 'warn' : auto.ranToday === true ? 'ok' : '' },
               auto.running === true ? t('chan.auto.running') : auto.ranToday === true ? t('chan.auto.ran') : t('chan.auto.off')),
-            typeof auto.lastResult === 'string' && auto.lastResult !== '' ? h('span', { className: 'ofm_note', title: auto.lastResult }, t('chan.auto.last').replace('{result}', auto.lastResult.length > 60 ? `${auto.lastResult.slice(0, 60)}…` : auto.lastResult)) : null)),
+            typeof auto.lastResult === 'string' && auto.lastResult !== '' ? h('span', { className: 'ofm_note', title: auto.lastResult }, t('chan.auto.last').replace('{result}', auto.lastResult.length > 60 ? `${auto.lastResult.slice(0, 60)}…` : auto.lastResult)) : null),
+          h(ChannelBackupTools, { t, rpc, enabled: available && ready, onChanged })),
         failed ? h('div', { className: 'ofm_callout ofm_error' },
           h('div', null, t('chan.pack.failed').replace('{reason}', pack.error ?? ''), h('div', { className: 'ofm_note' }, t('chan.pack.hint')))) : null,
         !available ? h('div', { className: 'ofm_callout' }, h('div', null, t('chan.rpc.unavailable'))) : null,
@@ -6889,6 +7484,17 @@ window.__ModuleLoader__.load({
       aggregate: t('routing.channel.aggregate'),
       combo: t('routing.channel.combo'),
     })
+    const VISIBILITY_LANES = ['free', 'kilo', 'eac', 'aggregate', 'subscription', 'combo', 'account', 'extension']
+    const VISIBILITY_LANE_LABEL = t => ({
+      free: t('visibility.lane.free'),
+      kilo: t('visibility.lane.kilo'),
+      eac: t('visibility.lane.eac'),
+      aggregate: t('visibility.lane.aggregate'),
+      subscription: t('visibility.lane.subscription'),
+      combo: t('visibility.lane.combo'),
+      account: t('visibility.lane.account'),
+      extension: t('visibility.lane.extension'),
+    })
 
     /**
      * Auth kinds this lane cannot drive.
@@ -7203,6 +7809,7 @@ window.__ModuleLoader__.load({
           h('div', { className: 'ofm_pagehead' },
             h('div', { className: 'ofm_pagetitle' }, h('h2', null, t('agg.title')), h('p', { className: 'ofm_pagesub' }, t('agg.sub'))),
           h('div', { className: 'ofm_pills' },
+            h(EffectBadge, { t, kind: 'nextRequest' }),
             h(Pill, null, t('agg.registryCount').replace('{n}', String(registry.length))),
             h(Pill, { strong: true }, t('agg.configuredCount').replace('{n}', String(configuredCount))))),
           h(Button, {
@@ -7578,6 +8185,7 @@ window.__ModuleLoader__.load({
       return h('div', { className: 'ofm_page' },
         h(PageHero, { title: t('saver.title'), sub: t('saver.sub') },
           h('div', { className: 'ofm_pills' },
+            h(EffectBadge, { t, kind: 'nextRequest' }),
             h(Pill, { strong: true, tone: saver?.enabled === false ? 'warn' : 'ok' },
               saver?.enabled === false ? t('agg.disabled') : t('agg.enabled')))),
         panel.status === 'loading' ? h(PanelSkeleton) : null,
@@ -7886,9 +8494,21 @@ window.__ModuleLoader__.load({
       const panel = usePanel(() => api('/combos'), [])
       const [editing, setEditing] = useState(null)
       const [confirm, setConfirm] = useState('')
+      const [ioBusy, setIoBusy] = useState('')
+      const [ioError, setIoError] = useState('')
+      const importInput = useRef(null)
+      const downloads = useRef(new Map())
       const chains = panel.data?.combos ?? []
       const models = panel.data?.models ?? []
       const lookup = useMemo(() => new Map(models.map(row => [row.id, row])), [models])
+
+      useEffect(() => () => {
+        for (const [url, timer] of downloads.current) {
+          clearTimeout(timer)
+          URL.revokeObjectURL(url)
+        }
+        downloads.current.clear()
+      }, [])
 
       const resolvedOf = chain => {
         const answered = (panel.data?.usable ?? []).find(row => row.id === chain.id)
@@ -7915,6 +8535,64 @@ window.__ModuleLoader__.load({
         setConfirm('')
         showToast({ title: t('routing.saved'), body: t('routing.savedBody'), holdMs: 3200 })
       }
+      const exportFile = () => {
+        if (ioBusy !== '') return
+        setIoBusy('export'); setIoError('')
+        try {
+          const blob = new Blob([JSON.stringify({ format: 'ofm-combos/v1', combos: chains }, null, 2)], { type: 'application/json' })
+          const url = URL.createObjectURL(blob)
+          try {
+            const link = document.createElement('a')
+            link.href = url
+            link.download = `ofm-combos-${new Date().toISOString().slice(0, 10)}.json`
+            link.click()
+            const timer = setTimeout(() => { URL.revokeObjectURL(url); downloads.current.delete(url) }, 60_000)
+            downloads.current.set(url, timer)
+          } catch (error) {
+            URL.revokeObjectURL(url)
+            throw error
+          }
+          showToast({ title: t('routing.ioExport'), body: t('routing.ioExported'), holdMs: 3200 })
+        } catch (error) {
+          setIoError(t('routing.ioExportFailed'))
+        } finally {
+          setIoBusy('')
+        }
+      }
+      const importFile = event => {
+        const selected = event.target.files?.[0]
+        event.target.value = ''
+        if (!selected || ioBusy !== '') return
+        setIoBusy('import'); setIoError('')
+        return (async () => {
+          try {
+            if (selected.size > 2 * 1024 * 1024) { setIoError(t('routing.ioTooBig')); return }
+            let payload
+            try { payload = JSON.parse((await selected.text()).replace(/^\uFEFF/, '')) } catch {
+              setIoError(t('routing.ioInvalid')); return
+            }
+            const rows = payload?.format === 'ofm-combos/v1' && Array.isArray(payload.combos)
+              ? payload.combos
+              : Array.isArray(payload) ? payload : null
+            if (rows === null || rows.some(row => row === null || typeof row !== 'object'
+              || typeof row.name !== 'string' || row.name.trim() === ''
+              || !Array.isArray(row.models) || row.models.length === 0
+              || row.models.length > 1000
+              || row.models.some(id => typeof id !== 'string' || id.trim() === '' || id.length > 300))) {
+              setIoError(t('routing.ioInvalid')); return
+            }
+            if (!window.confirm(t('routing.ioConfirm').replace('{n}', String(chains.length)))) return
+            const answer = await post('/combos', { combos: rows })
+            panel.patch({ combos: answer.combos, usable: answer.usable })
+            panel.reload()
+            showToast({ title: t('routing.ioImport'), body: t('routing.ioImported').replace('{n}', String(answer.combos.length)), holdMs: 3200 })
+          } catch (error) {
+            setIoError(t('routing.ioImportFailed').replace('{reason}', String(error?.message ?? error)))
+          } finally {
+            setIoBusy('')
+          }
+        })()
+      }
       // A fresh chain is the same editor with an empty draft: the fields, the
       // member list and the validation are identical, only the id is absent.
       const blank = { name: '', models: [], strategy: 'fallback', stickyLimit: 1, enabled: true }
@@ -7922,13 +8600,19 @@ window.__ModuleLoader__.load({
       return h('div', { className: 'ofm_page' },
         h(PageHero, { title: t('routing.title'), sub: t('routing.sub') },
           h('div', { className: 'ofm_pills' },
-            h(Pill, null, t('routing.chains') + ' ' + String(chains.length)))),
+            h(Pill, null, t('routing.chains') + ' ' + String(chains.length)),
+            h(Button, { kind: 'ghost', disabled: ioBusy !== '', busy: ioBusy === 'export', onClick: exportFile }, t('routing.ioExport')),
+            h(Button, { kind: 'ghost', disabled: ioBusy !== '', busy: ioBusy === 'import', onClick: () => importInput.current?.click() }, t('routing.ioImport')),
+            h('input', { ref: importInput, type: 'file', hidden: true, disabled: ioBusy !== '', accept: '.json,application/json', onChange: importFile }))),
         panel.status === 'loading' ? h(PanelSkeleton) : null,
         panel.status === 'error'
           ? h(PanelError, { t, title: t('routing.loadFailed'), message: panel.error, onRetry: panel.reload })
           : null,
         panel.status === 'ready'
           ? h(Section, { title: t('routing.chains'), hint: t('routing.chainsHint') },
+            h('div', { className: 'ofm_row' }, h(EffectBadge, { t, kind: 'live' })),
+            h('p', { className: 'ofm_note' }, t('routing.ioNote')),
+            ioError === '' ? null : h('div', { className: 'ofm_callout ofm_error', role: 'alert' }, ioError),
             // The editor renders full width above the list rather than inside a
             // grid cell: a chain's member list and its picker need the room, and a
             // form squeezed into a 252 px column is a form nobody can order.
@@ -8073,13 +8757,13 @@ window.__ModuleLoader__.load({
 
     function ModelWorkspace({ t, summary }) {
       const [state, setState] = useState('starting')
-      const [error, setError] = useState('')
+      const [error, setError] = useState(null)
       const [generation, setGeneration] = useState(0)
       const frame = useRef(null)
       const anchor = useRef(null)
+      const panel = useRef(null)
       const closeButton = useRef(null)
       const [expanded, setExpanded] = useState(false)
-      const [portal, setPortal] = useState(null)
       const syncTheme = () => {
         const root = anchor.current?.closest('.ofm_root') ?? document.documentElement
         const style = window.getComputedStyle(root)
@@ -8111,49 +8795,42 @@ window.__ModuleLoader__.load({
         return () => { observer.disconnect(); media?.removeEventListener?.('change', syncTheme) }
       }, [state, expanded])
       useEffect(() => {
-        if (!expanded) { setPortal(null); return }
-        const host = document.createElement('div')
-        host.setAttribute('data-ofm-workspace-root', 'true')
-        document.body.appendChild(host)
-        const root = anchor.current?.closest('.ofm_shell')
-        const wasInert = root?.inert
+        if (!expanded || !panel.current) return
+        const host = panel.current
         const focused = document.activeElement
-        if (root) root.inert = true
-        setPortal(host)
-        const escape = event => {
-          if (event.key === 'Escape') setExpanded(false)
-        }
-        // The engine page is an iframe: once focus is inside it, key events go
-        // to the child document and the parent listener never sees them, so
-        // Escape did nothing in exactly the state the panel spends its time in.
-        // Listen on the frame's document too; same-origin, so it is reachable.
-        let frameEscape = null
-        const bindFrame = () => {
-          try {
-            const doc = frame.current?.contentDocument
-            if (!doc || frameEscape) return
-            frameEscape = doc
-            doc.addEventListener('keydown', escape)
-          } catch { /* cross-origin engine page: the parent listener still applies */ }
-        }
-        bindFrame()
-        const frameTimer = setInterval(bindFrame, 400)
-        const focus = event => {
-          if (!host.contains(event.target)) closeButton.current?.focus()
-        }
-        window.addEventListener('keydown', escape)
-        document.addEventListener('focusin', focus)
+        // A modal dialog enters the browser's top layer without moving its DOM.
+        // Moving the React content to a portal remounted the iframe and lost
+        // every unsaved field inside it (#724).
+        host.close()
+        host.showModal()
+        closeButton.current?.focus()
         return () => {
-          clearInterval(frameTimer)
-          window.removeEventListener('keydown', escape)
-          document.removeEventListener('focusin', focus)
-          try { frameEscape?.removeEventListener('keydown', escape) } catch { /* frame already gone */ }
-          if (root) root.inert = wasInert
-          host.remove()
+          host.close()
+          host.show()
           if (focused?.isConnected) focused.focus?.()
         }
       }, [expanded])
-      useEffect(() => { if (portal) closeButton.current?.focus() }, [portal])
+      useEffect(() => {
+        if (!expanded || state !== 'ready' || !frame.current) return
+        const iframe = frame.current
+        let doc = null
+        const escape = event => {
+          if (event.key !== 'Escape' || event.defaultPrevented) return
+          // The iframe owns Escape while its own editor is modal.
+          if ([...doc.querySelectorAll('dialog[open],[role="dialog"][aria-modal="true"]')].some(dialog => dialog.getClientRects().length)) return
+          setExpanded(false)
+        }
+        const bind = () => {
+          try {
+            doc?.removeEventListener('keydown', escape)
+            doc = iframe.contentDocument
+            doc?.addEventListener('keydown', escape)
+          } catch { /* cross-origin frames keep their own keyboard handling */ }
+        }
+        bind()
+        iframe.addEventListener('load', bind)
+        return () => { iframe.removeEventListener('load', bind); doc?.removeEventListener('keydown', escape) }
+      }, [expanded, state])
       useEffect(() => {
         const changed = event => {
           if (event.origin !== window.location.origin || event.source !== frame.current?.contentWindow
@@ -8165,17 +8842,17 @@ window.__ModuleLoader__.load({
       }, [summary?.reload])
       useEffect(() => {
         let alive = true
-        setState('starting'); setError('')
+        setState('starting'); setError(null)
         post('/engine/start', {}, 120_000).then(() => {
           if (alive) { setState('ready'); summary?.reload?.() }
-        }).catch(() => {
-          if (alive) { setState('error'); setError(t('engine.failed')) }
+        }).catch(cause => {
+          if (alive) { setState('error'); setError({ key: 'engine.failed', detail: String(cause?.message ?? cause) }) }
         })
         return () => { alive = false }
       }, [generation])
       const refresh = async () => {
         try { await post('/engine/refresh', {}, 30_000); summary?.reload?.() }
-        catch { setError(t('engine.failed')) }
+        catch (cause) { setError({ key: 'engine.failed', detail: String(cause?.message ?? cause) }) }
       }
       const engineAction = action => frame.current?.contentWindow?.postMessage({
         type: 'ofm:engine-action', action,
@@ -8195,7 +8872,8 @@ window.__ModuleLoader__.load({
               onClick: () => engineAction('settings') }, h(WorkspaceIcon, { name: 'settings' })) : null))
       const content = h(Fragment, null,
         toolbar,
-        error ? h('div', { className: 'ofm_callout ofm_error', role: 'alert' }, error) : null,
+        error ? h('div', { className: 'ofm_callout ofm_error', role: 'alert' }, t(error.key),
+          error.detail ? h('div', null, error.detail) : null) : null,
         state === 'ready'
           ? h('iframe', { ref: frame, className: 'ofm_engineframe', src: `${API}/engine/ui/?mode=window&view=providers`, title: t('engine.title'),
             allow: 'clipboard-write', referrerPolicy: 'same-origin', onLoad: event => {
@@ -8212,13 +8890,11 @@ window.__ModuleLoader__.load({
               state === 'starting' ? t('engine.starting') : t('engine.failed')),
             state === 'error' ? h(Button, { kind: 'primary', onClick: () => setGeneration(value => value + 1) }, t('engine.start')) : null))
       return h('div', { className: 'ofm_page ofm_engineworkspace', ref: anchor },
-        // While expanded the panel lives in its overlay portal. For the one frame
-        // before the portal host exists it stays inline: rendering `null` in that
-        // gap removed the whole toolbar, and with it the only collapse button —
-        // a missed portal left the workbench stuck open until a restart (#700).
-        expanded && portal ? ReactDOM.createPortal(
-          h('div', { className: 'ofm_root ofm_engineoverlay', role: 'dialog', 'aria-modal': 'true',
-            'aria-label': t('engine.title'), 'data-ofm-effects': 'off' }, content), portal) : content)
+        h('dialog', { ref: panel, open: true,
+          className: expanded ? 'ofm_enginepanel ofm_root ofm_engineoverlay' : 'ofm_enginepanel',
+          role: expanded ? 'dialog' : 'region', 'aria-modal': expanded ? 'true' : undefined,
+          'aria-label': t('engine.title'), 'data-ofm-effects': expanded ? 'off' : undefined,
+          onCancel: event => { event.preventDefault(); setExpanded(false) } }, content))
     }
 
     function WorkspacePage({ t, summary, section, onSelect }) {
@@ -8895,6 +9571,7 @@ window.__ModuleLoader__.load({
               h('h2', null, t('ext.title')),
               h('p', { className: 'ofm_pagesub' }, t('ext.sub'))),
             h('div', { className: 'ofm_pills' },
+              h(EffectBadge, { t, kind: 'futureAction' }),
               h(Pill, { strong: true }, t('ext.count').replace('{n}', String(indexRows.length))),
               h(Pill, null, t('ext.countByType').replace('{c}', String(channelCount)).replace('{e}', String(indexRows.length - channelCount))),
               h(Button, {
