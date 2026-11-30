@@ -34954,6 +34954,71 @@ function isSseQueueErrorCode(code) {
 function isSseQuotaExhaustedErrorCode(code, message2) {
   return code.includes("4291") || /insufficient[\s_-]+quota/i.test(message2);
 }
+function extractSse5xxStatus(errorCode, errorMsg) {
+  const codeStatus = /(?:^|\.)(50[0-9])$/.exec(errorCode);
+  if (codeStatus !== null) return Number(codeStatus[1]);
+  const titleStatus = /<title>\s*(50[0-9])\b/i.exec(errorMsg);
+  if (titleStatus !== null) return Number(titleStatus[1]);
+  const lineStatus = /\b(50[0-4])\s+(?:Bad Gateway|Gateway Time-?out|Service Unavailable|Internal Server Error)\b/i.exec(errorMsg);
+  if (lineStatus !== null) return Number(lineStatus[1]);
+  if (/^APIG\.0203$/i.test(errorCode)) return 504;
+  if (/^TM\.00000001$/i.test(errorCode)) return 500;
+  if (/\bBad Gateway\b/i.test(errorMsg)) return 502;
+  if (/\b(?:Gateway Time-?out|Backend timeout)\b/i.test(errorMsg)) return 504;
+  if (/\bService Unavailable\b/i.test(errorMsg)) return 503;
+  if (/\bInternal Server Error\b/i.test(errorMsg)) return 500;
+  if (/\b(?:upstream|server|backend)\s+(?:error|timeout|unavailable|busy)\b/i.test(errorMsg) || /网络繁忙|服务繁忙|服务不可用|网关超时|系统繁忙/.test(errorMsg)) {
+    return 502;
+  }
+  return void 0;
+}
+function formatSseErrorMessage(errorCode, errorMsg) {
+  const trimmed = errorMsg.trim();
+  let summary = trimmed;
+  if (summary.length === 0) return errorCode || "unknown error";
+  if (/<html[\s>]/i.test(summary) || /<title>/i.test(summary)) {
+    const title = /<title>\s*([^<]+?)\s*<\/title>/i.exec(summary)?.[1]?.replace(/\s+/g, " ").trim();
+    const centers = [...summary.matchAll(/<center>\s*([^<]+?)\s*<\/center>/gi)].map((match) => match[1]?.replace(/\s+/g, " ").trim() ?? "").filter((text) => text.length > 0 && text !== title);
+    if (title !== void 0 && title.length > 0) {
+      summary = centers.length > 0 ? `${title} (${centers.join(" / ")})` : title;
+    } else {
+      summary = summary.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim() || trimmed;
+    }
+  }
+  if (errorCode.length > 0 && summary !== errorCode && !summary.includes(errorCode)) {
+    return `[${errorCode}] ${summary}`;
+  }
+  return summary;
+}
+function classifyCodeArtsSseError(rawCode, rawMessage = "") {
+  const errorCode = rawCode.trim();
+  const errorMsg = rawMessage.trim();
+  const combined = errorMsg.length > 0 && errorMsg !== errorCode ? `${errorCode} ${errorMsg}` : errorMsg || errorCode;
+  const message2 = formatSseErrorMessage(errorCode, errorMsg);
+  if (isSseQuotaExhaustedErrorCode(errorCode, errorMsg) || isQuotaExceededError(combined)) {
+    return { kind: "quota", code: QUOTA_EXCEEDED_CODE, status: 200, message: message2 };
+  }
+  if (isSseQueueErrorCode(errorCode)) {
+    return { kind: "queue", code: errorCode || "TM.00001041", status: 200, message: message2 };
+  }
+  if (errorCode === CODEARTS_BENEFIT_NOT_FOUND_ERROR_CODE || errorCode === "4004" || errorMsg.includes("benefit not found")) {
+    return { kind: "benefit-not-found", code: BENEFIT_NOT_FOUND_CODE, status: 200, message: message2 };
+  }
+  if (isContextWindowExceededError(combined)) {
+    return { kind: "context-exceeded", code: CONTEXT_WINDOW_EXCEEDED_CODE, status: 400, message: message2 };
+  }
+  if (isAuthError(200, combined)) {
+    return { kind: "auth", code: "AUTH", status: 401, message: message2 };
+  }
+  const serverStatus = extractSse5xxStatus(errorCode, errorMsg);
+  if (serverStatus !== void 0) {
+    return { kind: "server", code: "SERVER", status: serverStatus, message: message2 };
+  }
+  if (isRateLimited(combined)) {
+    return { kind: "rate-limit", code: "RATE_LIMIT", status: 429, message: message2 };
+  }
+  return { kind: "invalid-request", code: "INVALID_REQUEST", status: 200, message: message2 };
+}
 function errorDetail(body) {
   try {
     const data = JSON.parse(body);
@@ -35381,12 +35446,21 @@ var CodeArtsAdapter = class extends LlmAdapter {
       headers.set("Chat-Id", this.chatId);
       headers.set("Session-Id", this.sessionId);
       headers.set("lang", "en");
-      response = await this.fetchImpl(url, {
-        method: "POST",
-        headers,
-        body,
-        signal: options.signal
-      });
+      try {
+        response = await this.fetchImpl(url, {
+          method: "POST",
+          headers,
+          body,
+          signal: options.signal
+        });
+      } catch (error) {
+        if (options.signal?.aborted) throw error;
+        if (error instanceof LlmError3) throw error;
+        if (isTransportError(error)) {
+          throw new LlmError3(`codearts: transport error: ${errorMessage(error)}`, "TRANSPORT", { cause: error });
+        }
+        throw error;
+      }
       if (response.ok) {
         try {
           yield* this.consumeSse(response, options);
@@ -35627,8 +35701,12 @@ var CodeArtsAdapter = class extends LlmAdapter {
           }
           throw error;
         }
-        if (done) break;
-        buffer += decoder2.decode(value, { stream: true });
+        if (!done) {
+          buffer += decoder2.decode(value, { stream: true });
+        } else {
+          buffer += decoder2.decode();
+          if (buffer.length > 0 && !buffer.endsWith("\n")) buffer += "\n";
+        }
         let newline;
         while ((newline = buffer.indexOf("\n")) !== -1) {
           const line2 = buffer.slice(0, newline).trim();
@@ -35645,19 +35723,24 @@ var CodeArtsAdapter = class extends LlmAdapter {
           } catch {
             continue;
           }
-          if (typeof data.error_code === "string" && data.error_code.length > 0 || data.error_code === 4004) {
-            const errorCode = String(data.error_code);
-            const message2 = typeof data.error_msg === "string" && data.error_msg.length > 0 ? data.error_msg : errorCode;
-            if (isSseQuotaExhaustedErrorCode(errorCode, message2)) {
-              throw new SseQuotaExhaustedError(errorCode, message2);
+          let sseRawCode;
+          let sseRawMsg = "";
+          if (typeof data.error_code === "string" && data.error_code.length > 0 && data.error_code !== "0" || typeof data.error_code === "number" && Number.isFinite(data.error_code) && data.error_code !== 0) {
+            sseRawCode = String(data.error_code);
+            sseRawMsg = typeof data.error_msg === "string" ? data.error_msg : "";
+          } else if (data.choices === void 0 && typeof data.error === "object" && data.error !== null) {
+            sseRawCode = typeof data.error.code === "string" || typeof data.error.code === "number" ? String(data.error.code) : typeof data.error.type === "string" ? data.error.type : "";
+            sseRawMsg = typeof data.error.message === "string" ? data.error.message : "";
+          }
+          if (sseRawCode !== void 0) {
+            const classified = classifyCodeArtsSseError(sseRawCode, sseRawMsg);
+            if (classified.kind === "quota") {
+              throw new SseQuotaExhaustedError(sseRawCode, classified.message);
             }
-            if (isSseQueueErrorCode(errorCode)) {
-              throw new SseQueueRetryError(errorCode, message2);
+            if (classified.kind === "queue") {
+              throw new SseQueueRetryError(classified.code, classified.message);
             }
-            if (errorCode === CODEARTS_BENEFIT_NOT_FOUND_ERROR_CODE || errorCode === "4004" || message2.includes("benefit not found")) {
-              throw new LlmError3(`codearts: ${message2}`, BENEFIT_NOT_FOUND_CODE, { status: 200 });
-            }
-            throw new LlmError3(`codearts: ${message2}`, "INVALID_REQUEST", { status: 200 });
+            throw new LlmError3(`codearts: ${classified.message}`, classified.code, { status: classified.status });
           }
           const choice = data.choices?.[0];
           const delta = choice?.delta;
@@ -35770,6 +35853,7 @@ var CodeArtsAdapter = class extends LlmAdapter {
           });
           break;
         }
+        if (done) break;
       }
     } finally {
       reader.releaseLock();

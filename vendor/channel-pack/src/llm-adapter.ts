@@ -517,6 +517,113 @@ export function isSseQuotaExhaustedErrorCode(code: string, message: string): boo
   return code.includes('4291') || /insufficient[\s_-]+quota/i.test(message)
 }
 
+/** CodeArts HTTP 200 SSE 内嵌错误的分类结果。 */
+export interface CodeArtsSseErrorClassification {
+  readonly kind: 'quota' | 'queue' | 'benefit-not-found' | 'auth' | 'rate-limit' | 'context-exceeded' | 'server' | 'invalid-request'
+  readonly code: string
+  readonly status: number
+  readonly message: string
+}
+
+/** 从 SSE 内嵌的 `error_code` / `error_msg` 提取可重试的 5xx 网关故障状态码。 */
+function extractSse5xxStatus(errorCode: string, errorMsg: string): number | undefined {
+  const codeStatus = /(?:^|\.)(50[0-9])$/.exec(errorCode)
+  if (codeStatus !== null) return Number(codeStatus[1])
+
+  const titleStatus = /<title>\s*(50[0-9])\b/i.exec(errorMsg)
+  if (titleStatus !== null) return Number(titleStatus[1])
+
+  const lineStatus = /\b(50[0-4])\s+(?:Bad Gateway|Gateway Time-?out|Service Unavailable|Internal Server Error)\b/i.exec(errorMsg)
+  if (lineStatus !== null) return Number(lineStatus[1])
+
+  if (/^APIG\.0203$/i.test(errorCode)) return 504
+  if (/^TM\.00000001$/i.test(errorCode)) return 500
+  if (/\bBad Gateway\b/i.test(errorMsg)) return 502
+  if (/\b(?:Gateway Time-?out|Backend timeout)\b/i.test(errorMsg)) return 504
+  if (/\bService Unavailable\b/i.test(errorMsg)) return 503
+  if (/\bInternal Server Error\b/i.test(errorMsg)) return 500
+  if (/\b(?:upstream|server|backend)\s+(?:error|timeout|unavailable|busy)\b/i.test(errorMsg)
+    || /网络繁忙|服务繁忙|服务不可用|网关超时|系统繁忙/.test(errorMsg)) {
+    return 502
+  }
+  return undefined
+}
+
+/** 将 HTML 错误页或带 `error_code` 的原始消息规整为单行可读摘要，保留关键网关标识与错误码。 */
+function formatSseErrorMessage(errorCode: string, errorMsg: string): string {
+  const trimmed = errorMsg.trim()
+  let summary = trimmed
+  if (summary.length === 0) return errorCode || 'unknown error'
+
+  if (/<html[\s>]/i.test(summary) || /<title>/i.test(summary)) {
+    const title = /<title>\s*([^<]+?)\s*<\/title>/i.exec(summary)?.[1]?.replace(/\s+/g, ' ').trim()
+    const centers = [...summary.matchAll(/<center>\s*([^<]+?)\s*<\/center>/gi)]
+      .map(match => match[1]?.replace(/\s+/g, ' ').trim() ?? '')
+      .filter(text => text.length > 0 && text !== title)
+    if (title !== undefined && title.length > 0) {
+      summary = centers.length > 0 ? `${title} (${centers.join(' / ')})` : title
+    } else {
+      summary = summary.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim() || trimmed
+    }
+  }
+
+  if (errorCode.length > 0 && summary !== errorCode && !summary.includes(errorCode)) {
+    return `[${errorCode}] ${summary}`
+  }
+  return summary
+}
+
+/**
+ * 分类 CodeArts 在 HTTP 200 SSE 流内下发的错误帧（`error_code`/`error_msg` 或 `error`）。
+ *
+ * 实证（2026-11-26 / 2026-11-30 会话日志）：InferHub 已返回 HTTP 200 SSE 后，
+ * 后端经华为云 `CW` 代理出现瞬态 `502 Bad Gateway` 时会将其包进 SSE JSON 错误帧。
+ * 旧实现把所有未命中 4291/429/4004 的 SSE 错误一律标为 `INVALID_REQUEST`（不在
+ * `DEFAULT_RETRYABLE_CODES` 内），导致 DSH 零次重试直接中断对话。
+ */
+export function classifyCodeArtsSseError(
+  rawCode: string,
+  rawMessage: string = '',
+): CodeArtsSseErrorClassification {
+  const errorCode = rawCode.trim()
+  const errorMsg = rawMessage.trim()
+  const combined = errorMsg.length > 0 && errorMsg !== errorCode
+    ? `${errorCode} ${errorMsg}`
+    : (errorMsg || errorCode)
+  const message = formatSseErrorMessage(errorCode, errorMsg)
+
+  // 1. 额度耗尽（4291 或明确 quota 用尽文案）优先于 429 排队判据，避免误重试 30 分钟
+  if (isSseQuotaExhaustedErrorCode(errorCode, errorMsg) || isQuotaExceededError(combined)) {
+    return { kind: 'quota', code: QUOTA_EXCEEDED_CODE, status: 200, message }
+  }
+  // 2. 并发排队 / TPM 限流
+  if (isSseQueueErrorCode(errorCode)) {
+    return { kind: 'queue', code: errorCode || 'TM.00001041', status: 200, message }
+  }
+  // 3. 账号未开通 benefit 包
+  if (errorCode === CODEARTS_BENEFIT_NOT_FOUND_ERROR_CODE || errorCode === '4004' || errorMsg.includes('benefit not found')) {
+    return { kind: 'benefit-not-found', code: BENEFIT_NOT_FOUND_CODE, status: 200, message }
+  }
+  // 4. 上下文超限：触发 DSH 自动压缩恢复
+  if (isContextWindowExceededError(combined)) {
+    return { kind: 'context-exceeded', code: CONTEXT_WINDOW_EXCEEDED_CODE, status: 400, message }
+  }
+  // 5. 鉴权失败（APIG.0602 / token 失效）
+  if (isAuthError(200, combined)) {
+    return { kind: 'auth', code: 'AUTH', status: 401, message }
+  }
+  // 6. 上游网关/推理节点 5xx（含 HTTP 200 SSE 内嵌 CW 502 Bad Gateway HTML 等瞬态故障）
+  const serverStatus = extractSse5xxStatus(errorCode, errorMsg)
+  if (serverStatus !== undefined) {
+    return { kind: 'server', code: 'SERVER', status: serverStatus, message }
+  }
+  // 7. 其它限流措辞
+  if (isRateLimited(combined)) {
+    return { kind: 'rate-limit', code: 'RATE_LIMIT', status: 429, message }
+  }
+  return { kind: 'invalid-request', code: 'INVALID_REQUEST', status: 200, message }
+}
+
 /** 从错误体提取可分类的 detail 文本（OpenAI 风格 error 或 CodeArts error_code/error_msg）。 */
 function errorDetail(body: string): string {
   try {
@@ -1164,12 +1271,21 @@ export class CodeArtsAdapter extends LlmAdapter {
       headers.set('Session-Id', this.sessionId)
       headers.set('lang', 'en')
 
-      response = await this.fetchImpl(url, {
-        method: 'POST',
-        headers,
-        body,
-        signal: options.signal,
-      })
+      try {
+        response = await this.fetchImpl(url, {
+          method: 'POST',
+          headers,
+          body,
+          signal: options.signal,
+        })
+      } catch (error) {
+        if (options.signal?.aborted) throw error
+        if (error instanceof LlmError) throw error
+        if (isTransportError(error)) {
+          throw new LlmError(`codearts: transport error: ${errorMessage(error)}`, 'TRANSPORT', { cause: error })
+        }
+        throw error
+      }
       if (response.ok) {
         // 200：消费 SSE 流。CodeArts 有时以 HTTP 200 + SSE 内嵌
         // error_code/error_msg 返回排队/限流（如 InferHub.ModelArts.81111.429
@@ -1611,8 +1727,12 @@ export class CodeArtsAdapter extends LlmAdapter {
           }
           throw error
         }
-        if (done) break
-        buffer += decoder.decode(value!, { stream: true })
+        if (!done) {
+          buffer += decoder.decode(value!, { stream: true })
+        } else {
+          buffer += decoder.decode()
+          if (buffer.length > 0 && !buffer.endsWith('\n')) buffer += '\n'
+        }
         let newline: number
         while ((newline = buffer.indexOf('\n')) !== -1) {
           const line = buffer.slice(0, newline).trim()
@@ -1626,6 +1746,7 @@ export class CodeArtsAdapter extends LlmAdapter {
           let data: {
             error_code?: string | number
             error_msg?: string
+            error?: { code?: string | number; type?: string; message?: string }
             choices?: Array<{
               delta?: {
                 content?: string
@@ -1646,29 +1767,28 @@ export class CodeArtsAdapter extends LlmAdapter {
             continue
           }
           // SSE 内嵌错误检测：CodeArts 以 HTTP 200 + error_code/error_msg
-          // 返回排队/限流（如 InferHub.ModelArts.81111.429 TPM 超限）。
-          if ((typeof data.error_code === 'string' && data.error_code.length > 0) || data.error_code === 4004) {
-            const errorCode = String(data.error_code)
-            const message = typeof data.error_msg === 'string' && data.error_msg.length > 0
-              ? data.error_msg
-              : errorCode
-            // ⚠️ 顺序不可颠倒：额度耗尽（InferHub.4291.200）必须**先**于排队判据
-            // 检查。历史上它们混淆过一次 —— `4291` 被 `429` 的裸子串匹配吃掉，
-            // 额度错误因此被当成「可重试的排队」，进入 30 分钟静默重试循环，
-            // 界面零输出（用户报障「没反应」的直接原因）。
-            // 现在两个判据已互斥（裸 `429` 已锚定为独立数字），这里的先后仍保留：
-            // 它把「额度优先」表达成代码结构，防止后续再有人放宽 `429` 判据。
-            if (isSseQuotaExhaustedErrorCode(errorCode, message)) {
-              throw new SseQuotaExhaustedError(errorCode, message)
+          // 返回排队/限流/网关 502 等；兼容 OpenAI 风格 data.error（无 choices）。
+          let sseRawCode: string | undefined
+          let sseRawMsg = ''
+          if ((typeof data.error_code === 'string' && data.error_code.length > 0 && data.error_code !== '0')
+            || (typeof data.error_code === 'number' && Number.isFinite(data.error_code) && data.error_code !== 0)) {
+            sseRawCode = String(data.error_code)
+            sseRawMsg = typeof data.error_msg === 'string' ? data.error_msg : ''
+          } else if (data.choices === undefined && typeof data.error === 'object' && data.error !== null) {
+            sseRawCode = typeof data.error.code === 'string' || typeof data.error.code === 'number'
+              ? String(data.error.code)
+              : typeof data.error.type === 'string' ? data.error.type : ''
+            sseRawMsg = typeof data.error.message === 'string' ? data.error.message : ''
+          }
+          if (sseRawCode !== undefined) {
+            const classified = classifyCodeArtsSseError(sseRawCode, sseRawMsg)
+            if (classified.kind === 'quota') {
+              throw new SseQuotaExhaustedError(sseRawCode, classified.message)
             }
-            if (isSseQueueErrorCode(errorCode)) {
-              throw new SseQueueRetryError(errorCode, message)
+            if (classified.kind === 'queue') {
+              throw new SseQueueRetryError(classified.code, classified.message)
             }
-            if (errorCode === CODEARTS_BENEFIT_NOT_FOUND_ERROR_CODE || errorCode === '4004' || message.includes('benefit not found')) {
-              // 账号没有 benefit 包（积分制账户）：交给 stream() 去掉该头重试
-              throw new LlmError(`codearts: ${message}`, BENEFIT_NOT_FOUND_CODE, { status: 200 })
-            }
-            throw new LlmError(`codearts: ${message}`, 'INVALID_REQUEST', { status: 200 })
+            throw new LlmError(`codearts: ${classified.message}`, classified.code, { status: classified.status })
           }
           const choice = data.choices?.[0]
           const delta = choice?.delta
@@ -1829,6 +1949,7 @@ export class CodeArtsAdapter extends LlmAdapter {
           await reader.cancel().catch(() => {})
           break
         }
+        if (done) break
       }
     } finally {
       reader.releaseLock()
