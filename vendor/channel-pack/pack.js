@@ -3498,7 +3498,7 @@ var require_util2 = __commonJS({
       }
       return "allowed";
     }
-    function isErrorLike(object) {
+    function isErrorLike2(object) {
       return object instanceof Error || (object?.constructor?.name === "Error" || object?.constructor?.name === "DOMException");
     }
     function isValidReasonPhrase(statusText) {
@@ -4187,7 +4187,7 @@ var require_util2 = __commonJS({
       createIterator,
       isValidHeaderName,
       isValidHeaderValue,
-      isErrorLike,
+      isErrorLike: isErrorLike2,
       fullyReadBody,
       readableStreamClose,
       urlIsLocal,
@@ -24195,7 +24195,7 @@ var require_response = __commonJS({
       isValidReasonPhrase,
       isCancelled,
       isAborted: isAborted4,
-      isErrorLike,
+      isErrorLike: isErrorLike2,
       environmentSettingsObject: relevantRealm
     } = require_util2();
     var {
@@ -24425,7 +24425,7 @@ var require_response = __commonJS({
       };
     }
     function makeNetworkError(reason) {
-      const isError = isErrorLike(reason);
+      const isError = isErrorLike2(reason);
       return makeResponse({
         type: "error",
         status: 0,
@@ -25515,7 +25515,7 @@ var require_fetch = __commonJS({
       sameOrigin,
       isCancelled,
       isAborted: isAborted4,
-      isErrorLike,
+      isErrorLike: isErrorLike2,
       fullyReadBody,
       readableStreamClose,
       urlIsLocal,
@@ -26471,7 +26471,7 @@ var require_fetch = __commonJS({
         } else {
           if (isReadable(stream)) {
             fetchParams.controller.controller.error(new TypeError("terminated", {
-              cause: isErrorLike(reason) ? reason : void 0
+              cause: isErrorLike2(reason) ? reason : void 0
             }));
           }
         }
@@ -34905,14 +34905,55 @@ function resolveFirstTokenTimeoutMs() {
 function resolveChunkTimeoutMs() {
   return Number.parseInt(process.env.DSH_CODEARTS_SSE_CHUNK_TIMEOUT_MS ?? "", 10) || 6e5;
 }
-function isTransportError(error) {
-  if (!(error instanceof Error)) return false;
-  const message2 = error.message.toLowerCase();
-  if (message2.includes("terminated")) return true;
-  if (error.name.startsWith("UND_ERR_")) return true;
-  if (message2.includes("fetch failed")) return true;
-  if (message2.includes("econnreset") || message2.includes("epipe") || message2.includes("socket hang up")) return true;
-  return false;
+var TRANSPORT_ERRNO_CODES = /* @__PURE__ */ new Set([
+  "ECONNRESET",
+  "EPIPE",
+  "ECONNREFUSED",
+  "ENOTFOUND",
+  "EAI_AGAIN",
+  "EHOSTUNREACH",
+  "ENETUNREACH",
+  "ECONNABORTED"
+]);
+var TIMEOUT_UND_ERR_NAMES = /* @__PURE__ */ new Set([
+  "UND_ERR_CONNECT_TIMEOUT",
+  "UND_ERR_HEADERS_TIMEOUT",
+  "UND_ERR_BODY_TIMEOUT"
+]);
+function isErrorLike(value) {
+  return value instanceof Error || typeof value === "object" && value !== null && typeof value.name === "string" && typeof value.message === "string";
+}
+function classifyNetworkErrorCode(error) {
+  let sawTransport = false;
+  let current = error;
+  for (let depth = 0; depth < 5 && isErrorLike(current); depth++) {
+    const code = typeof current.code === "string" ? current.code.toUpperCase() : "";
+    if (current instanceof ChannelNetworkError || current.name === "ChannelNetworkError") {
+      if (code === "TIMEOUT") return "TIMEOUT";
+      sawTransport = true;
+    }
+    if (current.name === "TimeoutError" || TIMEOUT_UND_ERR_NAMES.has(current.name) || code === "ETIMEDOUT") {
+      return "TIMEOUT";
+    }
+    if (current.name.startsWith("UND_ERR_") || current.name === "AbortError" || TRANSPORT_ERRNO_CODES.has(code)) {
+      sawTransport = true;
+    } else {
+      const message2 = current.message.toLowerCase();
+      if (message2.includes("terminated") || message2.includes("fetch failed") || message2.includes("econnreset") || message2.includes("epipe") || message2.includes("econnrefused") || message2.includes("enotfound") || message2.includes("etimedout") || message2.includes("socket hang up")) {
+        sawTransport = true;
+      }
+    }
+    current = current.cause;
+  }
+  return sawTransport ? "TRANSPORT" : void 0;
+}
+function wrapCodeArtsNetworkError(error, signal, phase) {
+  if (signal?.aborted) return error;
+  if (error instanceof LlmError3) return error;
+  const code = classifyNetworkErrorCode(error);
+  if (code === void 0) return error;
+  const detail = code === "TIMEOUT" ? `codearts: ${phase === "transport" ? "request" : "sse"} timeout: ${errorMessage(error)}` : `codearts: ${phase} error: ${errorMessage(error)}`;
+  return new LlmError3(detail, code, error instanceof Error ? { cause: error } : void 0);
 }
 var SseQueueRetryError = class extends Error {
   code;
@@ -34954,9 +34995,16 @@ function isSseQueueErrorCode(code) {
 function isSseQuotaExhaustedErrorCode(code, message2) {
   return code.includes("4291") || /insufficient[\s_-]+quota/i.test(message2);
 }
+function isExplicitClient4xxErrorCode(errorCode) {
+  if (errorCode.length === 0) return false;
+  return /(?:^|\.)0?(4(?:0[0-9]|1[0-9]|2[0-8]))(?:\.\d+)?$/i.test(errorCode) || /^(?:InferHub|ModelArts)(?:\.[^.]+)*\.4\d{3}(?:\.\d+)?$/i.test(errorCode);
+}
 function extractSse5xxStatus(errorCode, errorMsg) {
-  const codeStatus = /(?:^|\.)(50[0-9])$/.exec(errorCode);
+  const codeStatus = /(?:^|\.)0?(50[0-9])(?:\.200)?$/i.exec(errorCode);
   if (codeStatus !== null) return Number(codeStatus[1]);
+  const fourDigitStatus = /(?:^|\.)(50[0-9])\d(?:\.\d+)?$/i.exec(errorCode);
+  if (fourDigitStatus !== null) return Number(fourDigitStatus[1]);
+  if (/^(?:InferHub|ModelArts)(?:\.[^.]+)*\.5\d{3}(?:\.\d+)?$/i.test(errorCode)) return 500;
   const titleStatus = /<title>\s*(50[0-9])\b/i.exec(errorMsg);
   if (titleStatus !== null) return Number(titleStatus[1]);
   const lineStatus = /\b(50[0-4])\s+(?:Bad Gateway|Gateway Time-?out|Service Unavailable|Internal Server Error)\b/i.exec(errorMsg);
@@ -34967,6 +35015,7 @@ function extractSse5xxStatus(errorCode, errorMsg) {
   if (/\b(?:Gateway Time-?out|Backend timeout)\b/i.test(errorMsg)) return 504;
   if (/\bService Unavailable\b/i.test(errorMsg)) return 503;
   if (/\bInternal Server Error\b/i.test(errorMsg)) return 500;
+  if (isExplicitClient4xxErrorCode(errorCode)) return void 0;
   if (/\b(?:upstream|server|backend)\s+(?:error|timeout|unavailable|busy)\b/i.test(errorMsg) || /网络繁忙|服务繁忙|服务不可用|网关超时|系统繁忙/.test(errorMsg)) {
     return 502;
   }
@@ -35014,7 +35063,7 @@ function classifyCodeArtsSseError(rawCode, rawMessage = "") {
   if (serverStatus !== void 0) {
     return { kind: "server", code: "SERVER", status: serverStatus, message: message2 };
   }
-  if (isRateLimited(combined)) {
+  if (!isExplicitClient4xxErrorCode(errorCode) && isRateLimited(combined)) {
     return { kind: "rate-limit", code: "RATE_LIMIT", status: 429, message: message2 };
   }
   return { kind: "invalid-request", code: "INVALID_REQUEST", status: 200, message: message2 };
@@ -35454,12 +35503,7 @@ var CodeArtsAdapter = class extends LlmAdapter {
           signal: options.signal
         });
       } catch (error) {
-        if (options.signal?.aborted) throw error;
-        if (error instanceof LlmError3) throw error;
-        if (isTransportError(error)) {
-          throw new LlmError3(`codearts: transport error: ${errorMessage(error)}`, "TRANSPORT", { cause: error });
-        }
-        throw error;
+        throw wrapCodeArtsNetworkError(error, options.signal, "transport");
       }
       if (response.ok) {
         try {
@@ -35694,12 +35738,7 @@ var CodeArtsAdapter = class extends LlmAdapter {
           value = result.value;
           if (!done) firstTokenReceived = true;
         } catch (error) {
-          if (options.signal?.aborted) throw error;
-          if (error instanceof LlmError3) throw error;
-          if (isTransportError(error)) {
-            throw new LlmError3(`codearts: sse transport error: ${errorMessage(error)}`, "TRANSPORT", { cause: error });
-          }
-          throw error;
+          throw wrapCodeArtsNetworkError(error, options.signal, "sse transport");
         }
         if (!done) {
           buffer += decoder2.decode(value, { stream: true });
@@ -35725,12 +35764,18 @@ var CodeArtsAdapter = class extends LlmAdapter {
           }
           let sseRawCode;
           let sseRawMsg = "";
+          const hasNoChoices = data.choices === void 0 || Array.isArray(data.choices) && data.choices.length === 0;
           if (typeof data.error_code === "string" && data.error_code.length > 0 && data.error_code !== "0" || typeof data.error_code === "number" && Number.isFinite(data.error_code) && data.error_code !== 0) {
             sseRawCode = String(data.error_code);
             sseRawMsg = typeof data.error_msg === "string" ? data.error_msg : "";
-          } else if (data.choices === void 0 && typeof data.error === "object" && data.error !== null) {
-            sseRawCode = typeof data.error.code === "string" || typeof data.error.code === "number" ? String(data.error.code) : typeof data.error.type === "string" ? data.error.type : "";
-            sseRawMsg = typeof data.error.message === "string" ? data.error.message : "";
+          } else if (hasNoChoices && data.error !== void 0 && data.error !== null) {
+            if (typeof data.error === "string" && data.error.length > 0) {
+              sseRawCode = "";
+              sseRawMsg = data.error;
+            } else if (typeof data.error === "object") {
+              sseRawCode = typeof data.error.code === "string" || typeof data.error.code === "number" ? String(data.error.code) : typeof data.error.type === "string" ? data.error.type : typeof data.error.status === "number" && Number.isFinite(data.error.status) ? String(data.error.status) : "";
+              sseRawMsg = typeof data.error.message === "string" ? data.error.message : "";
+            }
           }
           if (sseRawCode !== void 0) {
             const classified = classifyCodeArtsSseError(sseRawCode, sseRawMsg);
@@ -37209,7 +37254,7 @@ function sleepMs(ms) {
     setTimeout(resolve2, ms);
   });
 }
-function isTransportError2(error) {
+function isTransportError(error) {
   if (!(error instanceof Error)) return false;
   const message2 = error.message.toLowerCase();
   if (message2.includes("terminated")) return true;
@@ -37932,7 +37977,7 @@ var BuddyAdapter = class _BuddyAdapter extends LlmAdapter2 {
       });
     } catch (error) {
       if (options.signal?.aborted) throw error;
-      if (isTransportError2(error)) {
+      if (isTransportError(error)) {
         throw new LlmError4(`${this.product.id}: transport error: ${errorMessage2(error)}`, "TRANSPORT", { cause: error });
       }
       throw error;
@@ -37977,7 +38022,7 @@ var BuddyAdapter = class _BuddyAdapter extends LlmAdapter2 {
         } catch (error) {
           if (options.signal?.aborted) throw error;
           if (error instanceof LlmError4) throw error;
-          if (isTransportError2(error)) {
+          if (isTransportError(error)) {
             throw new LlmError4(`${this.product.id}: sse transport error: ${errorMessage2(error)}`, "TRANSPORT", { cause: error });
           }
           throw error;
@@ -39219,7 +39264,7 @@ function httpErrorCode3(status) {
   if (status >= 500) return "SERVER";
   return `HTTP_${status}`;
 }
-function isTransportError3(error) {
+function isTransportError2(error) {
   if (!(error instanceof Error)) return false;
   const message2 = error.message.toLowerCase();
   if (message2.includes("terminated")) return true;
@@ -39597,7 +39642,7 @@ var LobsteraiAdapter = class extends LlmAdapter3 {
       }).then(checkQueuedResponse);
     } catch (error) {
       if (options.signal?.aborted) throw error;
-      if (isTransportError3(error)) {
+      if (isTransportError2(error)) {
         throw new LlmError6(`lobsterai: transport error: ${errorMessage3(error)}`, "TRANSPORT", { cause: error });
       }
       throw error;
@@ -39644,7 +39689,7 @@ var LobsteraiAdapter = class extends LlmAdapter3 {
         } catch (error) {
           if (options.signal?.aborted) throw error;
           if (error instanceof LlmError6) throw error;
-          if (isTransportError3(error)) {
+          if (isTransportError2(error)) {
             throw new LlmError6(`lobsterai: sse transport error: ${errorMessage3(error)}`, "TRANSPORT", { cause: error });
           }
           throw error;
@@ -41106,7 +41151,7 @@ function httpErrorCode4(status) {
   if (status >= 500) return "SERVER";
   return `HTTP_${status}`;
 }
-function isTransportError4(error) {
+function isTransportError3(error) {
   if (!(error instanceof Error)) return false;
   const message2 = error.message.toLowerCase();
   if (message2.includes("terminated")) return true;
@@ -41153,7 +41198,7 @@ async function* consumeOpenAiSse(response, options, config) {
       } catch (error) {
         if (options.signal?.aborted) throw error;
         if (error instanceof LlmError8) throw error;
-        if (isTransportError4(error)) {
+        if (isTransportError3(error)) {
           throw new LlmError8(`${label}: sse transport error: ${errorMessage4(error)}`, "TRANSPORT", { cause: error });
         }
         throw error;
@@ -42138,7 +42183,7 @@ var QoderAdapter = class extends LlmAdapter4 {
     } catch (error) {
       if (options.signal?.aborted) throw error;
       if (deadline.signal.aborted) throw timeout;
-      if (isTransportError4(error)) {
+      if (isTransportError3(error)) {
         throw new LlmError9(
           `qoder: transport error: ${error instanceof Error ? error.message : String(error)}`,
           "TRANSPORT",
@@ -43202,7 +43247,7 @@ function traeStreamErrorMessage(code, message2, model) {
   if (code !== 4001) return base;
   return `${base} \u2014\u2014 \u6A21\u578B\u300C${model}\u300D\u4E0D\u88AB\u4E0A\u6E38\u63A5\u53D7\uFF1A\u5B83\u901A\u5E38\u662F\u300C\u4EC5\u53EF\u89C1\u4F46\u4E0D\u53EF\u8C03\u7528\u300D\u7684\u81EA\u5B9A\u4E49\u6A21\u578B\uFF08\u9700\u5148\u5728 TRAE IDE \u5185\u81EA\u884C\u914D\u7F6E\u4F9B\u5E94\u5546\uFF09\uFF0C\u8BF7\u6539\u7528\u6A21\u578B\u5217\u8868\u4E2D\u7684\u5176\u5B83\u6A21\u578B`;
 }
-function isTransportError5(error) {
+function isTransportError4(error) {
   if (!(error instanceof Error)) return false;
   const message2 = error.message.toLowerCase();
   if (message2.includes("terminated")) return true;
@@ -43688,7 +43733,7 @@ var TraeAdapter = class extends LlmAdapter5 {
       }).then(checkQueuedResponse);
     } catch (error) {
       if (options.signal?.aborted) throw error;
-      if (isTransportError5(error)) {
+      if (isTransportError4(error)) {
         throw new LlmError10(`trae: transport error: ${errorMessage5(error)}`, "TRANSPORT", { cause: error });
       }
       throw error;
@@ -43762,7 +43807,7 @@ var TraeAdapter = class extends LlmAdapter5 {
         } catch (error) {
           if (options.signal?.aborted) throw error;
           if (error instanceof LlmError10) throw error;
-          if (isTransportError5(error)) {
+          if (isTransportError4(error)) {
             throw new LlmError10(`trae: sse transport error: ${errorMessage5(error)}`, "TRANSPORT", { cause: error });
           }
           throw error;
@@ -45189,7 +45234,7 @@ var ClineAdapter = class extends LlmAdapter6 {
       }).then(checkQueuedResponse);
     } catch (error) {
       if (options.signal?.aborted === true) throw error;
-      if (isTransportError4(error)) {
+      if (isTransportError3(error)) {
         throw new LlmError11(
           `cline: transport error: ${error instanceof Error ? error.message : String(error)}`,
           "TRANSPORT",
@@ -47150,7 +47195,7 @@ var LoomyAdapter = class extends LlmAdapter7 {
         }).then(checkQueuedResponse);
       } catch (error) {
         if (options.signal?.aborted) throw error;
-        if (isTransportError4(error)) {
+        if (isTransportError3(error)) {
           throw new LlmError13(
             `loomy: transport error: ${error instanceof Error ? error.message : String(error)}`,
             "TRANSPORT",
@@ -47662,7 +47707,7 @@ var RaccoonAdapter = class extends LlmAdapter8 {
         ).then(checkQueuedResponse);
       } catch (error) {
         if (options.signal?.aborted) throw error;
-        if (isTransportError4(error)) {
+        if (isTransportError3(error)) {
           throw new LlmError14(
             `raccoon: transport error: ${error instanceof Error ? error.message : String(error)}`,
             "TRANSPORT",

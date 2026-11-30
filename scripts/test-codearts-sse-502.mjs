@@ -68,7 +68,10 @@ async function collectAll(iter) {
 const dispose = []
 
 try {
-  const { QUOTA_EXCEEDED_CODE, CONTEXT_WINDOW_EXCEEDED_CODE } = await import('@deepseek-ai/dsh-llm')
+  const { LlmError, QUOTA_EXCEEDED_CODE, CONTEXT_WINDOW_EXCEEDED_CODE } = await import('@deepseek-ai/dsh-llm')
+  const { ChannelNetworkError } = await import(
+    pathToFileURL(path.join(repoRoot, 'vendor/channel-pack/src/channel-fetch.ts')).href
+  )
   const { CodeArtsAdapter, classifyCodeArtsSseError } = await import(
     pathToFileURL(path.join(repoRoot, 'vendor/channel-pack/src/llm-adapter.ts')).href
   )
@@ -124,6 +127,35 @@ try {
     assert.equal(c.kind, 'invalid-request')
     assert.equal(c.code, 'INVALID_REQUEST')
   }
+  {
+    const c = classifyCodeArtsSseError('InferHub.ModelArts.502.200', 'gateway hiccup')
+    assert.equal(c.kind, 'server')
+    assert.equal(c.code, 'SERVER')
+    assert.equal(c.status, 502)
+  }
+  {
+    const c = classifyCodeArtsSseError('APIG.0502', 'edge error')
+    assert.equal(c.kind, 'server')
+    assert.equal(c.code, 'SERVER')
+    assert.equal(c.status, 502)
+  }
+  {
+    const c = classifyCodeArtsSseError('ModelArts.5001', 'internal error')
+    assert.equal(c.kind, 'server')
+    assert.equal(c.code, 'SERVER')
+    assert.equal(c.status, 500)
+  }
+  {
+    const c = classifyCodeArtsSseError('InferHub.ModelArts.5100', 'unexpected backend failure')
+    assert.equal(c.kind, 'server')
+    assert.equal(c.code, 'SERVER')
+    assert.equal(c.status, 500)
+  }
+  {
+    const c = classifyCodeArtsSseError('ModelArts.4001', 'invalid request parameter server error / 重置参数错误')
+    assert.equal(c.kind, 'invalid-request')
+    assert.equal(c.code, 'INVALID_REQUEST')
+  }
 
   // 2. End-to-end CodeArtsAdapter.stream() with HTTP 200 SSE CW 502 HTML -> SERVER (status 502)
   {
@@ -149,38 +181,64 @@ try {
     )
   }
 
-  // 3. HTTP 200 SSE OpenAI-style data.error with 502 HTML + no trailing newline still handled cleanly as SERVER
+  // 3. HTTP 200 SSE OpenAI-style data.error (with choices: [] or string error) + no trailing newline still handled cleanly as SERVER
   {
     const adapter = new CodeArtsAdapter({
       credentialRef: 'CODEARTS_TEST',
       resolveCredential: async () => validCredential,
       refresh: async () => {},
       fetchImpl: async () => new Response(
-        `data: ${JSON.stringify({ error: { code: '502', message: cw502Html } })}`,
+        `data: ${JSON.stringify({ choices: [], error: { status: 502, message: cw502Html } })}`,
         { status: 200, headers: { 'content-type': 'text/event-stream' } },
       ),
     })
 
     await assert.rejects(
       () => collectAll(adapter.stream({ provider: 'codearts', model: 'deepseek-v4.1-flash-1017', messages: [{ role: 'user', content: 'hi' }] })),
-      (err) => err.code === 'SERVER' && err.status === 502,
+      (err) => err instanceof LlmError && err.code === 'SERVER' && err.status === 502,
     )
   }
-
-  // 4. fetchImpl rejecting with network error -> wrapped as retryable TRANSPORT
   {
     const adapter = new CodeArtsAdapter({
       credentialRef: 'CODEARTS_TEST',
       resolveCredential: async () => validCredential,
       refresh: async () => {},
-      fetchImpl: async () => {
-        throw new TypeError('fetch failed')
-      },
+      fetchImpl: async () => new Response(
+        `data: ${JSON.stringify({ error: cw502Html })}`,
+        { status: 200, headers: { 'content-type': 'text/event-stream' } },
+      ),
     })
 
     await assert.rejects(
       () => collectAll(adapter.stream({ provider: 'codearts', model: 'deepseek-v4.1-flash-1017', messages: [{ role: 'user', content: 'hi' }] })),
-      (err) => err.code === 'TRANSPORT',
+      (err) => err instanceof LlmError && err.code === 'SERVER' && err.status === 502,
+    )
+  }
+
+  // 4. fetchImpl rejecting with TypeError / ChannelNetworkError / TimeoutError / cause errno -> wrapped as LlmError TRANSPORT or TIMEOUT
+  for (const [label, factory, expectedCode] of [
+    ['TypeError(fetch failed)', () => new TypeError('fetch failed'), 'TRANSPORT'],
+    ['ChannelNetworkError(TRANSPORT)', () => { const e = new ChannelNetworkError('渠道网络请求失败'); e.code = 'TRANSPORT'; return e }, 'TRANSPORT'],
+    ['ChannelNetworkError(TIMEOUT)', () => { const e = new ChannelNetworkError('渠道网络请求失败；ETIMEDOUT'); e.code = 'TIMEOUT'; return e }, 'TIMEOUT'],
+    ['DOMException(TimeoutError)', () => new DOMException('The operation timed out', 'TimeoutError'), 'TIMEOUT'],
+    ['DOMException(non-caller AbortError)', () => new DOMException('Request aborted upstream', 'AbortError'), 'TRANSPORT'],
+    ['cause errno ECONNREFUSED', () => new Error('connect layer failed', { cause: Object.assign(new Error('connect ECONNREFUSED'), { code: 'ECONNREFUSED' }) }), 'TRANSPORT'],
+    ['cause errno ETIMEDOUT', () => new Error('connect layer timed out', { cause: Object.assign(new Error('connect ETIMEDOUT'), { code: 'ETIMEDOUT' }) }), 'TIMEOUT'],
+  ]) {
+    const adapter = new CodeArtsAdapter({
+      credentialRef: 'CODEARTS_TEST',
+      resolveCredential: async () => validCredential,
+      refresh: async () => {},
+      fetchImpl: async () => { throw factory() },
+    })
+
+    await assert.rejects(
+      () => collectAll(adapter.stream({ provider: 'codearts', model: 'deepseek-v4.1-flash-1017', messages: [{ role: 'user', content: 'hi' }] })),
+      (err) => {
+        assert.ok(err instanceof LlmError, `${label} must be wrapped as LlmError`)
+        assert.equal(err.code, expectedCode, `${label} must classify as ${expectedCode}`)
+        return true
+      },
     )
   }
 
@@ -257,7 +315,17 @@ try {
 
     await assert.rejects(
       () => collectAll(codeartsAdapter.stream({ provider: 'codearts', model: 'deepseek-v4.1-flash-1017', messages: [{ role: 'user', content: 'hi' }] })),
-      (err) => err.code === 'SERVER' && err.status === 502 && err.message.includes('502 Bad Gateway'),
+      (err) => err instanceof LlmError && err.code === 'SERVER' && err.status === 502 && err.message.includes('502 Bad Gateway'),
+    )
+
+    codeartsAdapter.fetchImpl = async () => {
+      const e = new ChannelNetworkError('渠道网络请求失败；ETIMEDOUT')
+      e.code = 'TIMEOUT'
+      throw e
+    }
+    await assert.rejects(
+      () => collectAll(codeartsAdapter.stream({ provider: 'codearts', model: 'deepseek-v4.1-flash-1017', messages: [{ role: 'user', content: 'hi' }] })),
+      (err) => err instanceof LlmError && err.code === 'TIMEOUT',
     )
   }
 

@@ -12,6 +12,7 @@ import { settingsNamespaceFor } from './settings-compat.js'
 import { nextUtc8DayStartMs } from './model-queue.js'
 import { isCodeArtsBenefitModel, dropCodeArtsBenefitModel, addCodeArtsBenefitModel } from './models.js'
 import { normalizeHarnessMessages } from './message-shape.js'
+import { ChannelNetworkError } from './channel-fetch.js'
 import { directFetch } from './direct-fetch.js'
 import { signRequestHuawei } from './sign.js'
 import { createBlankReasoningSuppressor, createReasoningLoopDetector, hasUsableToolName, isReasoningLoopGuardEnabled, isTruncatedArguments, normalizeToolArguments, readWithIdleTimeout, reasoningLoopFailure, resolveEmptyResponseReason, resolveToolPairing, stripCourseLeakFromHistoryContent, stripCourseLeakIfEnabled } from './sse.js'
@@ -314,23 +315,93 @@ function resolveChunkTimeoutMs(): number {
   return Number.parseInt(process.env.DSH_CODEARTS_SSE_CHUNK_TIMEOUT_MS ?? '', 10) || 600_000
 }
 
+const TRANSPORT_ERRNO_CODES = new Set([
+  'ECONNRESET',
+  'EPIPE',
+  'ECONNREFUSED',
+  'ENOTFOUND',
+  'EAI_AGAIN',
+  'EHOSTUNREACH',
+  'ENETUNREACH',
+  'ECONNABORTED',
+])
+const TIMEOUT_UND_ERR_NAMES = new Set([
+  'UND_ERR_CONNECT_TIMEOUT',
+  'UND_ERR_HEADERS_TIMEOUT',
+  'UND_ERR_BODY_TIMEOUT',
+])
+
+function isErrorLike(value: unknown): value is Error & { code?: unknown; cause?: unknown } {
+  return value instanceof Error
+    || (typeof value === 'object'
+      && value !== null
+      && typeof (value as { name?: unknown }).name === 'string'
+      && typeof (value as { message?: unknown }).message === 'string')
+}
+
 /**
- * 判断一个错误是否为 SSE 传输级故障（连接被对端掐断 / socket 重置 /
- * undici 内部 socket 错误），而非业务错误。这类错误可安全重试整个
- * chat 请求，因此映射为可重试的 TRANSPORT code，而非 UNKNOWN。
+ * 判断异常及其 `.cause` 链（最多 5 层）是否属于可重试的超时或传输层故障。
+ *
+ * `ChannelNetworkError` 不是 `@deepseek-ai/dsh-llm` 的 `HarnessError` 子类，
+ * 若不转换为 `LlmError`，host 侧 `normalizeLlmFailure()` 会将其降级为不可重试的
+ * `UNKNOWN`。同时识别 `TimeoutError`、`ETIMEDOUT`、`UND_ERR_*`、常见 socket errno
+ * 及非调用方主动取消的 `AbortError`。
+ */
+function classifyNetworkErrorCode(error: unknown): 'TIMEOUT' | 'TRANSPORT' | undefined {
+  let sawTransport = false
+  let current: unknown = error
+  for (let depth = 0; depth < 5 && isErrorLike(current); depth++) {
+    const code = typeof current.code === 'string' ? current.code.toUpperCase() : ''
+    if (current instanceof ChannelNetworkError || current.name === 'ChannelNetworkError') {
+      if (code === 'TIMEOUT') return 'TIMEOUT'
+      sawTransport = true
+    }
+    if (current.name === 'TimeoutError' || TIMEOUT_UND_ERR_NAMES.has(current.name) || code === 'ETIMEDOUT') {
+      return 'TIMEOUT'
+    }
+    if (current.name.startsWith('UND_ERR_') || current.name === 'AbortError' || TRANSPORT_ERRNO_CODES.has(code)) {
+      sawTransport = true
+    } else {
+      const message = current.message.toLowerCase()
+      if (
+        message.includes('terminated')
+        || message.includes('fetch failed')
+        || message.includes('econnreset')
+        || message.includes('epipe')
+        || message.includes('econnrefused')
+        || message.includes('enotfound')
+        || message.includes('etimedout')
+        || message.includes('socket hang up')
+      ) {
+        sawTransport = true
+      }
+    }
+    current = current.cause
+  }
+  return sawTransport ? 'TRANSPORT' : undefined
+}
+
+/**
+ * 判断一个错误是否为 SSE / HTTP 传输级或网络超时故障，而非业务错误。
  */
 function isTransportError(error: unknown): boolean {
-  if (!(error instanceof Error)) return false
-  const message = error.message.toLowerCase()
-  // undici / Node 流在连接被对端关闭时抛 "terminated"
-  if (message.includes('terminated')) return true
-  // undici socket 错误（UND_ERR_SOCKET / UND_ERR_HEADERS_TIMEOUT 等）
-  if (error.name.startsWith('UND_ERR_')) return true
-  // fetch 网络层失败
-  if (message.includes('fetch failed')) return true
-  // TCP 重置 / 对端中断
-  if (message.includes('econnreset') || message.includes('epipe') || message.includes('socket hang up')) return true
-  return false
+  return classifyNetworkErrorCode(error) !== undefined
+}
+
+/** 将 fetch / SSE 读取阶段的网络或超时异常包装为可重试的 `LlmError`。 */
+function wrapCodeArtsNetworkError(
+  error: unknown,
+  signal: AbortSignal | undefined,
+  phase: 'transport' | 'sse transport',
+): unknown {
+  if (signal?.aborted) return error
+  if (error instanceof LlmError) return error
+  const code = classifyNetworkErrorCode(error)
+  if (code === undefined) return error
+  const detail = code === 'TIMEOUT'
+    ? `codearts: ${phase === 'transport' ? 'request' : 'sse'} timeout: ${errorMessage(error)}`
+    : `codearts: ${phase} error: ${errorMessage(error)}`
+  return new LlmError(detail, code, error instanceof Error ? { cause: error } : undefined)
 }
 
 /**
@@ -525,10 +596,23 @@ export interface CodeArtsSseErrorClassification {
   readonly message: string
 }
 
+/** 判断错误码是否显式指代不可重试的客户端 4xx（429 / 4291 / 4004 / APIG.0602 已在前序分支处理）。 */
+function isExplicitClient4xxErrorCode(errorCode: string): boolean {
+  if (errorCode.length === 0) return false
+  return /(?:^|\.)0?(4(?:0[0-9]|1[0-9]|2[0-8]))(?:\.\d+)?$/i.test(errorCode)
+    || /^(?:InferHub|ModelArts)(?:\.[^.]+)*\.4\d{3}(?:\.\d+)?$/i.test(errorCode)
+}
+
 /** 从 SSE 内嵌的 `error_code` / `error_msg` 提取可重试的 5xx 网关故障状态码。 */
 function extractSse5xxStatus(errorCode: string, errorMsg: string): number | undefined {
-  const codeStatus = /(?:^|\.)(50[0-9])$/.exec(errorCode)
+  // 精确 3 位 5xx 段（支持 APIG.0502 与 .200 封装尾缀，如 InferHub.ModelArts.502.200）
+  const codeStatus = /(?:^|\.)0?(50[0-9])(?:\.200)?$/i.exec(errorCode)
   if (codeStatus !== null) return Number(codeStatus[1])
+
+  // 4 位 ModelArts / InferHub 5xxx 服务码（如 ModelArts.5001、InferHub.ModelArts.5020.200）
+  const fourDigitStatus = /(?:^|\.)(50[0-9])\d(?:\.\d+)?$/i.exec(errorCode)
+  if (fourDigitStatus !== null) return Number(fourDigitStatus[1])
+  if (/^(?:InferHub|ModelArts)(?:\.[^.]+)*\.5\d{3}(?:\.\d+)?$/i.test(errorCode)) return 500
 
   const titleStatus = /<title>\s*(50[0-9])\b/i.exec(errorMsg)
   if (titleStatus !== null) return Number(titleStatus[1])
@@ -542,6 +626,10 @@ function extractSse5xxStatus(errorCode: string, errorMsg: string): number | unde
   if (/\b(?:Gateway Time-?out|Backend timeout)\b/i.test(errorMsg)) return 504
   if (/\bService Unavailable\b/i.test(errorMsg)) return 503
   if (/\bInternal Server Error\b/i.test(errorMsg)) return 500
+
+  // 显式 4xx 业务码不再匹配宽泛的文案兜底，避免把带 "server error" 字样的 400 请求判成可重试
+  if (isExplicitClient4xxErrorCode(errorCode)) return undefined
+
   if (/\b(?:upstream|server|backend)\s+(?:error|timeout|unavailable|busy)\b/i.test(errorMsg)
     || /网络繁忙|服务繁忙|服务不可用|网关超时|系统繁忙/.test(errorMsg)) {
     return 502
@@ -617,8 +705,8 @@ export function classifyCodeArtsSseError(
   if (serverStatus !== undefined) {
     return { kind: 'server', code: 'SERVER', status: serverStatus, message }
   }
-  // 7. 其它限流措辞
-  if (isRateLimited(combined)) {
+  // 7. 其它限流措辞（显式客户端 4xx 码不匹配宽泛关键词如 "重置"，保持 INVALID_REQUEST）
+  if (!isExplicitClient4xxErrorCode(errorCode) && isRateLimited(combined)) {
     return { kind: 'rate-limit', code: 'RATE_LIMIT', status: 429, message }
   }
   return { kind: 'invalid-request', code: 'INVALID_REQUEST', status: 200, message }
@@ -1279,12 +1367,7 @@ export class CodeArtsAdapter extends LlmAdapter {
           signal: options.signal,
         })
       } catch (error) {
-        if (options.signal?.aborted) throw error
-        if (error instanceof LlmError) throw error
-        if (isTransportError(error)) {
-          throw new LlmError(`codearts: transport error: ${errorMessage(error)}`, 'TRANSPORT', { cause: error })
-        }
-        throw error
+        throw wrapCodeArtsNetworkError(error, options.signal, 'transport')
       }
       if (response.ok) {
         // 200：消费 SSE 流。CodeArts 有时以 HTTP 200 + SSE 内嵌
@@ -1720,12 +1803,7 @@ export class CodeArtsAdapter extends LlmAdapter {
           value = result.value
           if (!done) firstTokenReceived = true
         } catch (error) {
-          if (options.signal?.aborted) throw error
-          if (error instanceof LlmError) throw error
-          if (isTransportError(error)) {
-            throw new LlmError(`codearts: sse transport error: ${errorMessage(error)}`, 'TRANSPORT', { cause: error })
-          }
-          throw error
+          throw wrapCodeArtsNetworkError(error, options.signal, 'sse transport')
         }
         if (!done) {
           buffer += decoder.decode(value!, { stream: true })
@@ -1746,7 +1824,7 @@ export class CodeArtsAdapter extends LlmAdapter {
           let data: {
             error_code?: string | number
             error_msg?: string
-            error?: { code?: string | number; type?: string; message?: string }
+            error?: string | { code?: string | number; type?: string; status?: number; message?: string }
             choices?: Array<{
               delta?: {
                 content?: string
@@ -1767,18 +1845,28 @@ export class CodeArtsAdapter extends LlmAdapter {
             continue
           }
           // SSE 内嵌错误检测：CodeArts 以 HTTP 200 + error_code/error_msg
-          // 返回排队/限流/网关 502 等；兼容 OpenAI 风格 data.error（无 choices）。
+          // 返回排队/限流/网关 502 等；兼容 OpenAI 风格 data.error（无 choices 或 choices 为空）。
           let sseRawCode: string | undefined
           let sseRawMsg = ''
+          const hasNoChoices = data.choices === undefined || (Array.isArray(data.choices) && data.choices.length === 0)
           if ((typeof data.error_code === 'string' && data.error_code.length > 0 && data.error_code !== '0')
             || (typeof data.error_code === 'number' && Number.isFinite(data.error_code) && data.error_code !== 0)) {
             sseRawCode = String(data.error_code)
             sseRawMsg = typeof data.error_msg === 'string' ? data.error_msg : ''
-          } else if (data.choices === undefined && typeof data.error === 'object' && data.error !== null) {
-            sseRawCode = typeof data.error.code === 'string' || typeof data.error.code === 'number'
-              ? String(data.error.code)
-              : typeof data.error.type === 'string' ? data.error.type : ''
-            sseRawMsg = typeof data.error.message === 'string' ? data.error.message : ''
+          } else if (hasNoChoices && data.error !== undefined && data.error !== null) {
+            if (typeof data.error === 'string' && data.error.length > 0) {
+              sseRawCode = ''
+              sseRawMsg = data.error
+            } else if (typeof data.error === 'object') {
+              sseRawCode = typeof data.error.code === 'string' || typeof data.error.code === 'number'
+                ? String(data.error.code)
+                : typeof data.error.type === 'string'
+                  ? data.error.type
+                  : typeof data.error.status === 'number' && Number.isFinite(data.error.status)
+                    ? String(data.error.status)
+                    : ''
+              sseRawMsg = typeof data.error.message === 'string' ? data.error.message : ''
+            }
           }
           if (sseRawCode !== undefined) {
             const classified = classifyCodeArtsSseError(sseRawCode, sseRawMsg)
