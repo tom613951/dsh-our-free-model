@@ -130,98 +130,6 @@
   100% { transform: scaleX(1); opacity: 1; }
 }
 
-/* ── 装饰层 ──────────────────────────────────────────────────────────────── */
-
-.m-field {
-  position: fixed;
-  inset: 0;
-  z-index: 0;
-  pointer-events: none;
-  overflow: hidden;
-  contain: strict;
-}
-
-/* 极光：三层低透明径向渐变，各自以不同周期漂移，叠加后像缓慢流动的极光 */
-.m-aurora {
-  position: absolute;
-  inset: -20% -10%;
-  will-change: transform;
-}
-.m-aurora::before,
-.m-aurora::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-}
-.m-aurora::before {
-  background:
-    radial-gradient(52% 42% at 18% 8%, var(--aurora-1), transparent 68%),
-    radial-gradient(46% 38% at 82% 18%, var(--aurora-2), transparent 70%);
-  opacity: var(--aurora-alpha);
-  animation: m-drift 34s ease-in-out infinite;
-}
-.m-aurora::after {
-  background:
-    radial-gradient(58% 46% at 68% 86%, var(--aurora-2), transparent 72%),
-    radial-gradient(40% 34% at 12% 74%, var(--aurora-3), transparent 70%);
-  opacity: calc(var(--aurora-alpha) * .78);
-  animation: m-drift-slow 46s ease-in-out infinite;
-}
-
-/* 细网格：44px 一格，1px 线，几乎看不见但给页面一个"坐标感" */
-.m-grid {
-  position: absolute;
-  inset: 0;
-  background-image:
-    linear-gradient(to right, var(--grid-line) 1px, transparent 1px),
-    linear-gradient(to bottom, var(--grid-line) 1px, transparent 1px);
-  background-size: var(--grid-size) var(--grid-size);
-  /* 边缘淡出，避免网格硬切到视口边界 */
-  mask-image: radial-gradient(120% 100% at 50% 0%, #000 20%, transparent 88%);
-  -webkit-mask-image: radial-gradient(120% 100% at 50% 0%, #000 20%, transparent 88%);
-}
-
-/* 扫描线：一条亮线 + 一层极淡的横向扫描纹（深色专属，浅色 --scan-alpha:0） */
-.m-scan {
-  position: absolute;
-  inset: 0;
-  opacity: var(--scan-alpha);
-  background: repeating-linear-gradient(
-    to bottom,
-    rgb(255 255 255 / 4%) 0 1px,
-    transparent 1px 4px
-  );
-}
-.m-scan::after {
-  content: "";
-  position: absolute;
-  left: 0;
-  right: 0;
-  height: 22vh;
-  background: linear-gradient(to bottom, transparent, rgb(255 255 255 / 7%), transparent);
-  animation: m-scan-sweep 14s linear infinite;
-  animation-delay: 3s;
-}
-
-/* 颗粒：feTurbulence 生成一次，铺满视口，柔光叠加 */
-.m-grain {
-  position: absolute;
-  inset: 0;
-  opacity: var(--grain-alpha);
-  mix-blend-mode: soft-light;
-  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='160' height='160'><filter id='g'><feTurbulence type='fractalNoise' baseFrequency='0.82' numOctaves='3' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 0.6 0'/></filter><rect width='160' height='160' filter='url(%23g)'/></svg>");
-  background-size: 160px 160px;
-}
-
-/* 尘埃：canvas，JS 绘制；尺寸与混合模式在此 */
-.m-dust {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  opacity: .9;
-}
-
 /* 内容必须浮在装饰层之上 —— 与 app.css 的 z-index 契约一致 */
 .app-shell,
 .sidebar,
@@ -365,7 +273,6 @@ main,
     scroll-behavior: auto !important;
   }
   .m-reveal.is-armed > * { opacity: 1; transform: none; }
-  .m-field .m-dust { display: none; }
 }
 
 /* ── 闸门 2：用户关闭动效 ─────────────────────────────────────────────────── */
@@ -380,7 +287,6 @@ main,
 [data-motion="off"] .m-magnetic { transform: none !important; }
 [data-motion="off"] .m-spot::before,
 [data-motion="off"] .m-tilt::after { display: none; }
-[data-motion="off"] .m-field { display: none; }
 
 /* ── 闸门 3：标签页隐藏 / 面板离屏 ───────────────────────────────────────── */
 [data-motion-active="false"] *,

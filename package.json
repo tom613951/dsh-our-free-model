@@ -76,7 +76,6 @@
     "src/messages.js",
     "src/model-test.js",
     "src/open-external.js",
-    "src/picks.js",
     "src/probe.js",
     "src/recovery.js",
     "src/reload.js",

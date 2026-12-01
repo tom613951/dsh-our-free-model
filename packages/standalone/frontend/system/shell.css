@@ -112,8 +112,8 @@ button { font: inherit; color: inherit; }
   padding: 0 26px;
   border-bottom: 1px solid var(--line-1);
   background: var(--glass-bg);
-  backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-sat));
-  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-sat));
+  
+  
 }
 
 .page {
@@ -268,7 +268,6 @@ button { font: inherit; color: inherit; }
 }
 .console-nav-item.selected .count-badge { background: var(--accent); color: var(--accent-ink); }
 
-.ofm-sponsor-nav { color: var(--fg-2); }
 
 /* 侧边栏底部：支持卡 + 状态/主题/退出 */
 .sidebar-support {
@@ -958,7 +957,7 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: var(--f
 .ofm_root input::placeholder { color: var(--fg-3); }
 .ofm_root input[type="checkbox"] { padding: 0; accent-color: var(--accent); }
 /* 岛屿自带的玻璃拟态与新外壳的层级冲突，统一压平 */
-.ofm_root .ofm_glass { backdrop-filter: none; }
+.ofm_root .ofm_glass {  }
 .ofm_root .ofm_hero,
 .ofm_root .ofm_card {
   background: var(--bg-1);

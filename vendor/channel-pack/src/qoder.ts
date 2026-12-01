@@ -8,7 +8,14 @@
  */
 
 import { createHash, randomUUID, randomBytes } from 'node:crypto'
-import type { QoderProduct } from './qoder-product.js'
+import {
+  parseQoderModelCatalogResponse,
+  qoderModelListHosts,
+  QODER_MODEL_LIST_PATH,
+  type QoderFallbackModel,
+  type QoderProduct,
+} from './qoder-product.js'
+import { QoderEncryptedInfer } from './qoder-wasm.js'
 
 /** 单次 HTTP 请求超时（毫秒）。 */
 export const QODER_REQUEST_TIMEOUT_MS = 30_000
@@ -408,4 +415,156 @@ export function withQoderNickname(
 ): QoderCredential {
   if (nickname === undefined || nickname.length === 0) return credential
   return { ...credential, nickname }
+}
+
+/** 实时目录探测的单次 HTTP 预算（毫秒）：目录请求不该拖住首屏。 */
+export const QODER_REMOTE_CATALOG_TIMEOUT_MS = 15_000
+
+/** `fetchQoderRemoteModels` 的选项。 */
+export interface QoderRemoteCatalogOptions {
+  /** 注入的 fetch（测试用）；默认全局 `fetch`。 */
+  fetchImpl?: typeof fetch
+  /** 取消信号（会话中止时透传）。 */
+  signal?: AbortSignal
+  /**
+   * 候选账号凭据（账号池里的其它账号）。
+   *
+   * ⚠️ 多账号时**必须**都试一遍：单个账号额度耗尽或 token 失效不代表目录不可用
+   * —— 实测额度耗尽的账号照样能拿到准确的模型目录（`enable: false` 不影响解析）。
+   */
+  candidates?: readonly QoderCredential[]
+  /** 补齐凭据缺失的 `uid`（加密签名必需）。 */
+  resolveUid?: (credential: QoderCredential) => Promise<QoderCredential | undefined>
+  /** 客户端版本（影响签名载荷），默认与 `qoder-wasm` 一致。 */
+  clientVersion?: string
+  /** 单次 HTTP 超时，默认 {@link QODER_REMOTE_CATALOG_TIMEOUT_MS}。 */
+  timeoutMs?: number
+}
+
+/** 该凭据能否用于**目录探测**（结构与 uid 由调用方另判）。 */
+function isUsableCatalogCredential(value: unknown): value is QoderCredential {
+  if (value === null || typeof value !== 'object') return false
+  const credential = value as Partial<QoderCredential>
+  return typeof credential.access_token === 'string'
+    && credential.access_token.length > 0
+    && typeof credential.machine_id === 'string'
+    && credential.machine_id.length > 0
+}
+
+/**
+ * 探测 **实时** 模型目录（`GET {host}/algo/api/v2/model/list`）。
+ *
+ * ## 为什么能这么做
+ *
+ * 该端点需要 WASM 签名，而 WASM 导出了通用的 `qodercontext_prepareRequest`
+ * （见 `src/qoder-wasm.ts` 的 {@link QoderSignedRequestOptions}）—— 实测
+ * `host = encryptedInferBase`、`path = '/api/v2/model/list'`、`method = 'GET'`
+ * 可直接拿到真实目录 JSON。
+ *
+ * ## 语义
+ *
+ * - 依次尝试：候选账号（`options.candidates`）→ 回退 `resolveCredential()`；
+ * - 每个账号依次尝试 {@link qoderModelListHosts} 的 host（国际版 3 个入口）；
+ * - 第一个**非空**解析结果即采用；
+ * - 全部失败返回 `[]`（**不抛错**）—— 调用方据此回落到编译期快照。
+ *
+ * ⚠️ **不记录任何 token/凭据**：日志里只允许出现 provider 与结果条数。
+ */
+export async function fetchQoderRemoteModels(
+  product: QoderProduct,
+  resolveCredential: () => Promise<QoderCredential | undefined>,
+  options: QoderRemoteCatalogOptions = {},
+): Promise<QoderFallbackModel[]> {
+  const fetchImpl = options.fetchImpl ?? fetch
+  const candidates: QoderCredential[] = []
+  const seen = new Set<string>()
+  const push = (value: unknown): void => {
+    if (!isUsableCatalogCredential(value)) return
+    const identity = `${value.uid ?? ''}:${value.security_oauth_token ?? value.access_token}`
+    if (seen.has(identity)) return
+    seen.add(identity)
+    candidates.push(value)
+  }
+  for (const candidate of options.candidates ?? []) push(candidate)
+  try {
+    push(await resolveCredential())
+  } catch {
+    // 单凭据回退失败不影响池内账号。
+  }
+  if (candidates.length === 0) return []
+
+  const hosts = qoderModelListHosts(product)
+  for (const candidate of candidates) {
+    let credential = candidate
+    if (credential.uid === undefined || credential.uid.length === 0) {
+      try {
+        credential = (await options.resolveUid?.(credential)) ?? credential
+      } catch {
+        continue
+      }
+    }
+    // 缺 uid 时 WASM 会产出**签名无效**的请求 —— 宁可不试，也不要打无效请求。
+    if (credential.uid === undefined || credential.uid.length === 0) continue
+    for (const host of hosts) {
+      const models = await probeQoderCatalogHost(product, host, credential, fetchImpl, options)
+      if (models.length > 0) return models
+    }
+  }
+  return []
+}
+
+/** 对单个 (host, 账号) 做一次签名 + 请求 + 解析；失败返回 `[]`。 */
+async function probeQoderCatalogHost(
+  product: QoderProduct,
+  host: string,
+  credential: QoderCredential,
+  fetchImpl: typeof fetch,
+  options: QoderRemoteCatalogOptions,
+): Promise<QoderFallbackModel[]> {
+  let request: { url: string; headers: Record<string, string>; body: string }
+  const client = await QoderEncryptedInfer.create({
+    user: {
+      uid: credential.uid!,
+      securityOauthToken: qoderBearerToken(credential),
+    },
+    machineId: credential.machine_id,
+    metadata: { ...product.clientMetadata },
+    host,
+    ...(options.clientVersion === undefined ? {} : { clientVersion: options.clientVersion }),
+  })
+  try {
+    request = client.prepareRequest({
+      path: QODER_MODEL_LIST_PATH,
+      method: 'GET',
+      auth: true,
+      body: '',
+      extraHeaders: { Accept: 'application/json' },
+    })
+  } finally {
+    // 请求是纯数据（url/headers/body），context 用完立即释放（与 #826 同因）。
+    client.dispose()
+  }
+
+  const deadline = new AbortController()
+  const timeout = setTimeout(
+    () => deadline.abort(new Error('qoder: 目录探测超时')),
+    options.timeoutMs ?? QODER_REMOTE_CATALOG_TIMEOUT_MS,
+  )
+  const signal = options.signal === undefined
+    ? deadline.signal
+    : AbortSignal.any([options.signal, deadline.signal])
+  try {
+    const response = await fetchImpl(request.url, { method: 'GET', headers: request.headers, signal })
+    if (!response.ok) return []
+    const text = await response.text()
+    try {
+      return parseQoderModelCatalogResponse(JSON.parse(text))
+    } catch {
+      return []
+    }
+  } catch {
+    return []
+  } finally {
+    clearTimeout(timeout)
+  }
 }

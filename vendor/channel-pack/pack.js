@@ -39919,159 +39919,504 @@ import { LlmAdapter as LlmAdapter4, LlmError as LlmError9, ReasoningEffortId as 
 
 // vendor/channel-pack/src/qoder.ts
 import { createHash as createHash3, randomUUID, randomBytes as randomBytes3 } from "node:crypto";
-var QODER_REQUEST_TIMEOUT_MS = 3e4;
-var QODER_LOGIN_TIMEOUT_MS = 3e5;
-var QODER_POLL_INTERVAL_MS = 1e3;
-var QODER_POLL_MAX_FAILURES = 5;
-var QODER_DEVICE_SELECT_PATH = "/device/selectAccounts";
-var QODER_POLL_PATH = "/api/v1/deviceToken/poll";
-var QODER_REFRESH_PATH = "/api/v1/deviceToken/refresh";
-var QODER_USERINFO_PATH = "/api/v1/userinfo";
-var PKCE_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~";
-function createQoderPkce() {
-  const length = 43 + Math.floor(86 * Math.random());
-  const bytes = randomBytes3(length);
-  let verifier = "";
-  for (let i = 0; i < length; i++) {
-    verifier += PKCE_ALPHABET[bytes[i] % PKCE_ALPHABET.length];
+
+// vendor/channel-pack/src/qoder-product.ts
+function qoderCatalogInfo(product, liveState) {
+  if (liveState !== void 0 && Number.isFinite(liveState.fetchedAt)) {
+    return { source: "remote", fetchedAt: liveState.fetchedAt, pricing: "live", refreshSupported: true };
   }
-  const challenge = createHash3("sha256").update(verifier).digest().toString("base64").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-  return { verifier, challenge };
-}
-function createQoderDeviceSession(machineId) {
   return {
-    pkce: createQoderPkce(),
-    nonce: randomUUID(),
-    machineId: machineId ?? randomUUID()
+    source: "static-snapshot",
+    snapshotDate: product.catalogSnapshotDate,
+    pricing: "reference-only",
+    refreshSupported: true
   };
 }
-function buildQoderAuthUrl(session, product) {
-  const query = new URLSearchParams({
-    challenge: session.pkce.challenge,
-    challenge_method: "S256",
-    nonce: session.nonce,
-    machine_id: session.machineId,
-    client_id: product.clientId
-  });
-  return `${product.authBase}${QODER_DEVICE_SELECT_PATH}?${query.toString()}`;
+function qoderModelListHosts(product) {
+  const hosts = [];
+  for (const host of [product.encryptedInferBase, ...product.inferHostFallbacks ?? []]) {
+    const trimmed = host.trim().replace(/\/+$/, "");
+    if (trimmed.length > 0 && !hosts.includes(trimmed)) hosts.push(trimmed);
+  }
+  return hosts;
 }
-function buildQoderPollUrl(session, product) {
-  const query = new URLSearchParams({
-    nonce: session.nonce,
-    verifier: session.pkce.verifier,
-    challenge_method: "S256"
-  });
-  return `${product.openApiBase}${QODER_POLL_PATH}?${query.toString()}`;
+var QODER_MODEL_LIST_PATH = "/api/v2/model/list";
+function asRecord(value) {
+  return typeof value === "object" && value !== null && !Array.isArray(value) ? value : void 0;
 }
-function readString(source, keys) {
+function readStringField3(source, keys) {
   for (const key of keys) {
     const value = source[key];
-    if (typeof value === "string" && value.length > 0) return value;
+    if (typeof value === "string" && value.trim().length > 0) return value.trim();
   }
   return void 0;
 }
-function readTimestamp(value) {
-  if (typeof value === "number" && Number.isFinite(value) && value > 0) {
-    return value < 1e12 ? Math.round(value * 1e3) : Math.round(value);
-  }
-  if (typeof value === "string" && value.length > 0) {
-    const parsed = Date.parse(value);
-    return Number.isFinite(parsed) ? parsed : void 0;
+function readFiniteNumber2(value) {
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  if (typeof value === "string" && value.trim().length > 0) {
+    const parsed = Number(value);
+    if (Number.isFinite(parsed)) return parsed;
   }
   return void 0;
 }
-function parseQoderTokenPayload(value) {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) {
-    return { accessToken: "" };
+function collectTierTokenCounts(value, out) {
+  if (Array.isArray(value)) {
+    for (const item of value) collectTierTokenCounts(item, out);
+    return;
   }
-  const source = value;
-  const accessToken = readString(source, ["token", "device_token", "access_token"]) ?? "";
-  const refreshToken2 = readString(source, ["refresh_token", "refreshToken"]);
-  const expiresAt = readTimestamp(source.expires_at ?? source.expiresAt);
-  const refreshTokenExpiresAt = readTimestamp(
-    source.refresh_token_expires_at ?? source.refreshTokenExpiresAt
-  );
-  const uid = readString(source, ["user_id", "userId"]);
-  const userName = readString(source, ["user_name", "userName"]);
-  return {
-    accessToken,
-    ...refreshToken2 === void 0 ? {} : { refreshToken: refreshToken2 },
-    ...expiresAt === void 0 ? {} : { expiresAt },
-    ...refreshTokenExpiresAt === void 0 ? {} : { refreshTokenExpiresAt },
-    ...uid === void 0 ? {} : { uid },
-    ...userName === void 0 ? {} : { userName }
-  };
-}
-function buildQoderCredential(payload, extra) {
-  const nickname = extra.nickname !== void 0 && extra.nickname.length > 0 ? extra.nickname : payload.userName;
-  return {
-    security_oauth_token: payload.accessToken,
-    access_token: payload.accessToken,
-    ...payload.refreshToken === void 0 ? {} : { refresh_token: payload.refreshToken },
-    ...payload.expiresAt === void 0 ? {} : { expire_time: payload.expiresAt },
-    ...payload.refreshTokenExpiresAt === void 0 ? {} : { refresh_token_expire_time: payload.refreshTokenExpiresAt },
-    machine_id: extra.machineId,
-    ...payload.uid === void 0 ? {} : { uid: payload.uid },
-    ...nickname === void 0 || nickname.length === 0 ? {} : { nickname }
-  };
-}
-function qoderCredentialExpiresAtMs(credential) {
-  return credential.expire_time;
-}
-function isQoderRefreshable(credential) {
-  return typeof credential.refresh_token === "string" && credential.refresh_token.length > 0;
-}
-function isQoderExpired(credential, nowMs = Date.now()) {
-  const expiresAt = qoderCredentialExpiresAtMs(credential);
-  return expiresAt !== void 0 && expiresAt <= nowMs;
-}
-function qoderRefreshBody(credential) {
-  return {
-    refresh_token: credential.refresh_token ?? "",
-    machine_id: credential.machine_id
-  };
-}
-function qoderBearerToken(credential) {
-  const token = credential.security_oauth_token;
-  if (typeof token === "string" && token.length > 0) return token;
-  return typeof credential.access_token === "string" ? credential.access_token : "";
-}
-function applyQoderRefresh(credential, payload) {
-  const next = buildQoderCredential(payload, {
-    machineId: credential.machine_id,
-    ...credential.nickname === void 0 ? {} : { nickname: credential.nickname }
-  });
-  if (next.refresh_token === void 0 && credential.refresh_token !== void 0) {
-    next.refresh_token = credential.refresh_token;
+  const record = asRecord(value);
+  if (record === void 0) return;
+  for (const [key, item] of Object.entries(record)) {
+    if (key === "token_count" || key === "tokenCount") {
+      const parsed = readFiniteNumber2(item);
+      if (parsed !== void 0 && parsed > 0) out.push(parsed);
+      continue;
+    }
+    if (typeof item === "object" && item !== null) collectTierTokenCounts(item, out);
   }
-  if (next.uid === void 0 && credential.uid !== void 0) {
-    next.uid = credential.uid;
-  }
-  return next;
 }
-async function fetchQoderUserNickname(credential, product, fetcher = fetch) {
-  try {
-    const response = await fetcher(`${product.openApiBase}${QODER_USERINFO_PATH}`, {
-      method: "GET",
-      headers: {
-        Accept: "application/json",
-        Authorization: `Bearer ${credential.security_oauth_token || credential.access_token}`
+function parseQoderPromotion(value) {
+  const promotion = asRecord(value);
+  if (promotion === void 0 || promotion.active !== true) return void 0;
+  const parsed = { active: true };
+  const discount = readFiniteNumber2(promotion.discount_factor);
+  if (discount !== void 0) parsed.discountFactor = discount;
+  const before = readFiniteNumber2(promotion.before_promotion_price_factor);
+  if (before !== void 0) parsed.beforePromotionPriceFactor = before;
+  const start = readStringField3(promotion, ["window_start"]);
+  if (start !== void 0) parsed.windowStart = start;
+  const end = readStringField3(promotion, ["window_end"]);
+  if (end !== void 0) parsed.windowEnd = end;
+  const badge = asRecord(promotion.badge)?.zh;
+  if (typeof badge === "string" && badge.length > 0) parsed.badgeZh = badge;
+  return parsed;
+}
+function parseQoderThinking(value) {
+  const config = asRecord(value);
+  if (config === void 0) return {};
+  const enabled = asRecord(config.enabled);
+  const parsed = {};
+  const effortsRecord = asRecord(enabled?.efforts);
+  if (effortsRecord !== void 0) {
+    const keys = Object.keys(effortsRecord);
+    if (keys.length > 0) parsed.efforts = keys;
+    for (const key of keys) {
+      if (asRecord(effortsRecord[key])?.is_default === true) {
+        parsed.defaultEffort = key;
+        break;
       }
-    });
-    if (!response.ok) return void 0;
-    const body = await response.json();
-    if (typeof body !== "object" || body === null) return void 0;
-    const name2 = body.name;
-    if (typeof name2 !== "string") return void 0;
-    const trimmed = name2.trim();
-    return trimmed.length > 0 ? trimmed : void 0;
-  } catch {
-    return void 0;
+    }
   }
+  if (parsed.defaultEffort === void 0 && typeof enabled?.is_default === "string" && enabled.is_default.length > 0) {
+    parsed.defaultEffort = enabled.is_default;
+  }
+  if (parsed.efforts !== void 0 && parsed.defaultEffort !== void 0 && !parsed.efforts.includes(parsed.defaultEffort)) {
+    delete parsed.defaultEffort;
+  }
+  if (asRecord(config.disabled) !== void 0) parsed.supportsDisable = true;
+  return parsed;
 }
-function withQoderNickname(credential, nickname) {
-  if (nickname === void 0 || nickname.length === 0) return credential;
-  return { ...credential, nickname };
+function parseQoderCatalogEntry(raw) {
+  const entry = asRecord(raw);
+  if (entry === void 0) return void 0;
+  const id = readStringField3(entry, ["key", "model_key", "id"]);
+  if (id === void 0) return void 0;
+  const name2 = readStringField3(entry, ["display_name", "displayName", "name"]) ?? id;
+  const tierCounts = [];
+  collectTierTokenCounts(entry.context_config, tierCounts);
+  const contextWindow = tierCounts.length > 0 ? Math.max(...tierCounts) : readFiniteNumber2(entry.max_input_tokens) ?? 2e5;
+  const priceFactor = readFiniteNumber2(entry.price_factor);
+  const originalPriceFactor = readFiniteNumber2(entry.original_price_factor);
+  const model = {
+    id,
+    name: name2,
+    contextWindow,
+    supportsImage: entry.is_vl === true,
+    supportsThinking: entry.is_reasoning === true
+  };
+  if (entry.is_free === true || priceFactor === 0) model.isFree = true;
+  if (priceFactor !== void 0) model.priceFactor = priceFactor;
+  if (originalPriceFactor !== void 0 && originalPriceFactor !== priceFactor) {
+    model.originalPriceFactor = originalPriceFactor;
+  }
+  const promotion = parseQoderPromotion(entry.promotion);
+  if (promotion !== void 0) model.promotion = promotion;
+  const thinking = parseQoderThinking(entry.thinking_config);
+  if (thinking.efforts !== void 0) model.efforts = thinking.efforts;
+  if (thinking.defaultEffort !== void 0) model.defaultEffort = thinking.defaultEffort;
+  if (thinking.supportsDisable === true) model.supportsDisable = true;
+  return model;
+}
+function parseQoderModelCatalogResponse(payload) {
+  const root = asRecord(payload);
+  if (root === void 0) return [];
+  const data = asRecord(root.data) ?? root;
+  const models = [];
+  const seen = /* @__PURE__ */ new Set();
+  const chat = Array.isArray(data.chat) ? data.chat : [];
+  for (const raw of chat) {
+    const model = parseQoderCatalogEntry(raw);
+    if (model === void 0 || seen.has(model.id)) continue;
+    seen.add(model.id);
+    models.push(model);
+  }
+  for (const listName of ["app", "assistant"]) {
+    const list = data[listName];
+    if (!Array.isArray(list)) continue;
+    for (const raw of list) {
+      const entry = asRecord(raw);
+      if (entry === void 0) continue;
+      const key = readStringField3(entry, ["key", "model_key", "id"]);
+      const displayName = readStringField3(entry, ["display_name", "displayName"]);
+      if (key === void 0 || displayName === void 0) continue;
+      if (seen.has(key)) continue;
+      const model = parseQoderCatalogEntry(entry);
+      if (model === void 0) continue;
+      seen.add(model.id);
+      models.push(model);
+    }
+  }
+  return models;
+}
+var QODER_FALLBACK_MODELS = [
+  // ⚠️ 全部数值逐条对照本机 catalog-v6 实测（2026-09-21）。早期版本多处为
+  // 手工估值，与真实值**大范围不符**（14 个模型有偏差，如 `smodel` 写 3.2
+  // 实际 8、`qmodel_38max` 写 0.5 实际 0.2），用户据此报障。
+  // 改动本表时必须重新对照 catalog，不要凭印象填。
+  //
+  // 字段顺序：id, 展示名, 上下文, vl, reasoning, free, 倍率
+  //
+  // ⚠️ `contextWindow` 取官方档位表 `context_config` 的**最大档**，不是 `max_input_tokens`
+  // —— 与本文件 CN 表的同一口径，完整论证见那份表的注释与 AGENTS.md「2.1」。
+  // 国际版客户端里该判定的实现与 CN **逐字符同构**
+  // （`function LV(A,e){…let i=Jqr(A);if(i)return i.includes(t);…max_input_tokens…}`，
+  // 由 `scripts/probe-qoder-intl-window-logic.mjs` 复核），故同一条结论成立。
+  // 本表 17 条的档位表实测（`scripts/probe-qoder-windows.mjs intl`）：
+  // 除 `auto` 无档位表外**全部含 1M 档**（`performance` 是 {272K,400K,1M}、
+  // `efficient` 默认档为 400K）。
+  //
+  // ⚠️ **国际版的「服务端真能收多少」未实测**：`api2.qoder.sh` 在本机网络下
+  // 恒定 HTTP/2 `NGHTTP2_INTERNAL_ERROR`（连 1K 的最小请求也不通），
+  // 故本表依据是「客户端逻辑 + 目录档位表」，**不是** CN 那样的实发验证。
+  // 若将来国际版可用，应按 `probe-qoder-context-needle.mjs` 复核一遍。
+  //
+  // ⚠️ **思考档位**（`efforts` / `defaultEffort` / `supportsDisable`）逐条对照
+  // 客户端算法复刻结果（`scripts/probe-qoder-effort-fields.mjs`，按 `$lc` 顺序
+  // 逐字段试、再过白名单 `Qj`）。本表的档位来自目录 `thinking_config.enabled.efforts`。
+  { id: "auto", name: "Auto", contextWindow: 2e5, supportsImage: true, supportsThinking: false, priceFactor: 0.5 },
+  { id: "ultimate", name: "Ultimate", contextWindow: 1e6, supportsImage: true, supportsThinking: true, priceFactor: 2, efforts: ["xhigh", "high", "low", "max", "medium"], defaultEffort: "high", supportsDisable: true },
+  // ⚠️ `is_reasoning: false` 但 `thinking_config.enabled` 为真 —— 上游确实
+  // 提供档位选择，故 `efforts` 保留；而请求体的 `isReasoning` 取 `is_reasoning`。
+  // ⚠️ 档位表是 {272K(default), 400K, 1M}，取最大档。
+  { id: "performance", name: "Performance", contextWindow: 1e6, supportsImage: true, supportsThinking: false, priceFactor: 1.1, efforts: ["xhigh", "high", "low", "max", "medium"], defaultEffort: "medium", supportsDisable: true },
+  // ⚠️ 档位表 {200K, 400K(default), 1M} —— 唯一默认档不是 200K 的国际版模型。
+  { id: "efficient", name: "Efficient", contextWindow: 1e6, supportsImage: true, supportsThinking: false, priceFactor: 0.3 },
+  // ⚠️ `smodel` / `cmodel` 有 5 档但**无 `disabled` 分支** → 不能关闭思考。
+  { id: "smodel", name: "Sonus", contextWindow: 1e6, supportsImage: true, supportsThinking: true, priceFactor: 8, efforts: ["xhigh", "high", "low", "max", "medium"], defaultEffort: "high" },
+  { id: "cmodel", name: "Cantus", contextWindow: 1e6, supportsImage: true, supportsThinking: true, priceFactor: 4, efforts: ["xhigh", "high", "low", "max", "medium"], defaultEffort: "high" },
+  // 免费额度模型（is_free=true）：e2e 探针默认用它们以免消耗积分。
+  // ⚠️ `priceFactor` 是**采集时刻的生效价**（窗口内为折后价），原价在
+  // `promotion.beforePromotionPriceFactor`；展示时本地推算当前价。
+  {
+    // ⚠️ 默认档与国际版其他模型不同：这里是 `xhigh`（CN 同模型是 `medium`）。
+    id: "qmodel_38max",
+    name: "Qwen3.8-Max",
+    contextWindow: 1e6,
+    supportsImage: true,
+    supportsThinking: true,
+    isFree: true,
+    priceFactor: 0.2,
+    efforts: ["xhigh", "low", "medium"],
+    defaultEffort: "xhigh",
+    supportsDisable: true,
+    promotion: { active: true, discountFactor: 0.4, beforePromotionPriceFactor: 0.5, windowStart: "22:00", windowEnd: "08:00", badgeZh: "\u9519\u5CF0 4 \u6298" }
+  },
+  {
+    // ⚠️ `priceFactor: 0` 是**免费**（实测），不是缺失 —— 见接口注释。
+    id: "qfmodel",
+    name: "Qwen3.8-Flash",
+    contextWindow: 1e6,
+    supportsImage: true,
+    supportsThinking: true,
+    isFree: true,
+    priceFactor: 0,
+    originalPriceFactor: 0.1,
+    efforts: ["xhigh", "low", "medium"],
+    defaultEffort: "medium",
+    supportsDisable: true
+  },
+  {
+    // 限时免费活动模型 HungerG（2026-11-26 实测 `/algo/api/v2/model/list` app/ide 目录真实 key=`hmodel`；
+    // 传展示名 `HungerG` 会触发国际版 112 pricingUrl 拒绝、CN 静默回落 auto）。
+    id: "hmodel",
+    name: "HungerG",
+    contextWindow: 1e6,
+    supportsImage: true,
+    supportsThinking: true,
+    isFree: true,
+    priceFactor: 0,
+    originalPriceFactor: 0,
+    efforts: ["high", "max", "low"],
+    defaultEffort: "max",
+    supportsDisable: true
+  },
+  // ⚠️ 这两个模型目录里**只有 `disabled` + `enabled.is_default`，没有 `efforts`**
+  // —— 即官方只提供「关闭思考」一个选项（用户 2026-09-28 确认：
+  // 「上面两个没有思考档位就是关闭的意思」）。故 `efforts` 留空，
+  // 由 `supportsDisable` 表达，适配器会追加 `none`（复刻客户端 `gU()`）。
+  {
+    id: "qmodel_latest",
+    name: "Qwen3.7-Max",
+    contextWindow: 1e6,
+    supportsImage: true,
+    supportsThinking: false,
+    priceFactor: 0.1,
+    originalPriceFactor: 0.5,
+    supportsDisable: true,
+    promotion: { active: true, discountFactor: 0.2, beforePromotionPriceFactor: 0.5, windowStart: "22:00", windowEnd: "08:00", badgeZh: "\u9519\u5CF0 2 \u6298" }
+  },
+  {
+    id: "qmodel",
+    name: "Qwen3.7-Plus",
+    contextWindow: 1e6,
+    supportsImage: true,
+    supportsThinking: false,
+    priceFactor: 0.04,
+    supportsDisable: true,
+    promotion: { active: true, discountFactor: 0.4, beforePromotionPriceFactor: 0.1, windowStart: "22:00", windowEnd: "08:00", badgeZh: "\u9519\u5CF0 4 \u6298" }
+  },
+  { id: "kmodel_latest", name: "Kimi-K3", contextWindow: 1e6, supportsImage: true, supportsThinking: false, priceFactor: 1.4, efforts: ["high", "low", "max"], defaultEffort: "max" },
+  // ⚠️ 该模型**未下发 `max_input_tokens`**（这正是「该字段不是权威值」的旁证）——
+  // 旧表因此退回 `context_config` 的**默认档** 200K，但官方客户端给用户选的是
+  // **最大档** 1M（`zX()` 只查成员资格，不限于默认档）。故取 1M。
+  { id: "kmodel", name: "Kimi-K2.8-Preview", contextWindow: 1e6, supportsImage: true, supportsThinking: false, priceFactor: 0.8, efforts: ["high", "low", "max"], defaultEffort: "max" },
+  { id: "gmodel", name: "GLM-5.3", contextWindow: 1e6, supportsImage: true, supportsThinking: true, priceFactor: 0.8, efforts: ["high", "low", "max"], defaultEffort: "max" },
+  { id: "gfmodel", name: "GLM-5.3-Flash", contextWindow: 1e6, supportsImage: true, supportsThinking: true, priceFactor: 0.1, efforts: ["high", "max"], defaultEffort: "max" },
+  { id: "dmodel", name: "DeepSeek-V4-Pro", contextWindow: 1e6, supportsImage: true, supportsThinking: true, priceFactor: 0.5, efforts: ["high", "max"], defaultEffort: "max", supportsDisable: true },
+  { id: "dfmodel", name: "DeepSeek-Flash", contextWindow: 1e6, supportsImage: true, supportsThinking: true, priceFactor: 0.1, efforts: ["high", "max", "low"], defaultEffort: "max", supportsDisable: true },
+  { id: "mmodel", name: "MiniMax-M3", contextWindow: 1e6, supportsImage: true, supportsThinking: false, priceFactor: 0.2 }
+];
+var QODER = {
+  id: "qoder",
+  displayName: "Qoder",
+  authBase: "https://qoder.com",
+  openApiBase: "https://openapi.qoder.sh",
+  inferBase: "https://api2-v2.qoder.sh",
+  encryptedInferBase: "https://api2.qoder.sh",
+  // `/algo` 网关的国际版备选入口（实测三者同协议同路径）。
+  inferHostFallbacks: ["https://api1.qoder.sh", "https://api3.qoder.sh"],
+  clientId: "e883ade2-e6e3-4d6d-adf7-f92ceff5fdcb",
+  testClientId: "e93fe488-5778-4c35-a6fc-0f54ed7b3139",
+  clientMetadata: {
+    client_type: "5",
+    business_product: "cli",
+    business_type: "agent",
+    scene: "assistant"
+  },
+  // 官方桌面客户端身份（源码常量 `Mh.clientType`）。仅用于 `/sash/` 端点。
+  sashClientType: "10",
+  userAgentPrefix: "qoder",
+  defaultCredentialRef: "QODER_ACCESS_TOKEN",
+  fallbackModels: QODER_FALLBACK_MODELS,
+  catalogSnapshotDate: "2026-09-21"
+};
+var QODER_CN_FALLBACK_MODELS = [
+  // ⚠️ 全部数值逐条对照本机 CN catalog-v6 的 chat 场景实解值（2026-09-27）。
+  // 国际版曾因为「手工估值 + 单测只断言 id 列表」让价格漂移长期未被发现
+  // （14 个模型有偏差，用户报障）。改本表必须重新跑探针对照。
+  //
+  // ⚠️ **`contextWindow` 取官方档位表 `context_config` 的最大档，不是 `max_input_tokens`。**
+  //
+  // 两个字段经常自相矛盾（CN `dmodel`：`max_input_tokens: 96000`，档位表却是
+  // `{200K, 400K, 1M}`），而**官方客户端只认后者**：`isContextWindowSupportedByModel()`
+  // 把值换算成整数后交给 `zX()`，`zX()` 一旦发现档位表存在就**只检查「是否为表内成员」**，
+  // 那条 `max_input_tokens` 兜底分支（`t <= n`）根本不会执行
+  // （asar 证据：`function zX(A,e){…let i=Yai(A);if(i)return i.includes(t);…}`）。
+  // 故照 `max_input_tokens` 填（180K / 96K）会让 DSH 远早于官方能力就触发压缩。
+  //
+  // 实测（2026-09-27，CN 网关加密端点，`scripts/probe-qoder-context-needle.mjs`）：
+  // `max_input_tokens` 与 `parameters.context_length` **都不构成**服务端约束 ——
+  // 同一份 400K 提示在声明 180K / 200K / 1M / 不发该字段时**全部完整送达**
+  // （`prompt_tokens` 一致）；声明 96K 的 `dmodel` 也照收 852K。
+  //
+  // ⚠️ **上限因模型而异，不是网关统一值**（这是被实测推翻的早期结论）。
+  // 逐模型实测的最大通过量（针埋在提示正中间，命中即证明未被截断）：
+  //
+  // | 模型 | 实测通过最大 | 服务端实际计入 | 越界点 | 越界错误形态 |
+  // |---|---|---|---|---|
+  // | `dfmodel` | 938,000 目标 | **999,991** | ≈1,002,000 | `Internal Server Error` |
+  // | `qfmodel` | 984,000 目标 | **983,490** | 990,000 | 参数错误 + `Range … [1, 983616]` |
+  // | `dmodel` | 800,000 目标 | **852,951** | 985,000 | `Internal Server Error` |
+  //
+  // ⚠️ **`983,616`（`1M − 16K`）只对报了它的那个模型成立，不能推广成全局上限** ——
+  // `dfmodel` 实测通过到 999,991，已超过该数。
+  //
+  // ⇒ **取值口径（用户 2026-09-27 定）**：**档位表有 1M 档就填 1M**。
+  // - `qfmodel` / `dfmodel` / `dmodel` 及以下各条：**填 1M**。
+  //   `qfmodel` 与 `dfmodel` 的实测已逼近 1M（983,490 / 999,991）；
+  //   `dmodel` 的实测只到 852,951（985,000 越界），但它是**档位表成员 1M**
+  //   —— 采信官方档位表，且 1M × 0.8 = 800K 的压缩阈值低于 852,951 这个
+  //   已知安全点，故填 1M 在 DSH 侧安全。
+  // - `mmodel`：档位表**只有 200K 一档**，故填 200K。
+  // - `auto`：无档位表，沿用 200K。
+  //
+  // ⚠️ **思考档位**（`efforts` / `defaultEffort` / `supportsDisable`）逐条对照
+  // 客户端算法复刻结果（`scripts/probe-qoder-effort-fields.mjs`）。三条口径：
+  // - `efforts` 取自目录 `thinking_config.enabled.efforts` 的**键**（目录原序）；
+  // - `defaultEffort` 取该对象里 `is_default: true` 的键；
+  // - `supportsDisable` = 目录存在 `thinking_config.disabled` 分支。
+  // ⚠️ **`qmodel` / `qmodel_latest` 只有「关闭思考」**：目录里它们的 `enabled`
+  // **没有 `efforts` 键**，只有 `disabled` + `enabled.is_default` ——
+  // 即官方就只提供「关」这一个选项（用户 2026-09-28 确认：
+  // 「上面两个没有思考档位就是关闭的意思」）。不要给它们补默认档位。
+  // ⚠️ `q37fmodel` / `mmodel` / `auto` **连 `thinking_config` 都没有** →
+  // 完全不可选（界面显示「当前模型未提供推理等级」，与 IDE 的「不支持」一致）。
+  { id: "auto", name: "Auto", contextWindow: 2e5, supportsImage: true, supportsThinking: true, priceFactor: 0.5 },
+  // 免费额度模型（isFree=true）：e2e 探针默认用它们，以免消耗积分。
+  {
+    id: "qmodel_38max",
+    name: "Qwen3.8-Max",
+    contextWindow: 1e6,
+    supportsImage: true,
+    supportsThinking: true,
+    isFree: true,
+    priceFactor: 0.2,
+    efforts: ["xhigh", "low", "medium"],
+    defaultEffort: "medium",
+    supportsDisable: true,
+    promotion: { active: true, discountFactor: 0.4, beforePromotionPriceFactor: 0.5, windowStart: "22:00", windowEnd: "08:00", badgeZh: "\u9519\u5CF0 4 \u6298" }
+  },
+  {
+    // ⚠️ `priceFactor: 0` 是**免费**，不是缺失 —— 0 是合法值，不能用 `> 0` 过滤。
+    // 实测最大窗口：984,000 目标 → 服务端计入 **983,490**（越界点 990,000，
+    // 越界时服务端回 `Range of input length should be [1, 983616]`）。填 1M。
+    id: "qfmodel",
+    name: "Qwen3.8-Flash",
+    contextWindow: 1e6,
+    supportsImage: true,
+    supportsThinking: true,
+    isFree: true,
+    priceFactor: 0,
+    originalPriceFactor: 0.1,
+    efforts: ["xhigh", "low", "medium"],
+    defaultEffort: "medium",
+    supportsDisable: true
+  },
+  {
+    // 限时免费活动模型 HungerG（2026-11-26 实测 CN `/algo/api/v2/model/list` app/ide 目录真实 key=`hmodel`，0.0x 免费）。
+    id: "hmodel",
+    name: "HungerG",
+    contextWindow: 1e6,
+    supportsImage: true,
+    supportsThinking: true,
+    isFree: true,
+    priceFactor: 0,
+    originalPriceFactor: 0,
+    efforts: ["high", "max", "low"],
+    defaultEffort: "max",
+    supportsDisable: true
+  },
+  {
+    // ⚠️ **没有 `efforts`，只有「关闭思考」**（见本表前的口径注释）。
+    id: "qmodel_latest",
+    name: "Qwen3.7-Max",
+    contextWindow: 1e6,
+    supportsImage: true,
+    supportsThinking: true,
+    priceFactor: 0.1,
+    supportsDisable: true,
+    promotion: { active: true, discountFactor: 0.2, beforePromotionPriceFactor: 0.5, windowStart: "22:00", windowEnd: "08:00", badgeZh: "\u9519\u5CF02\u6298" }
+  },
+  {
+    // ⚠️ 同上：只有「关闭思考」。
+    id: "qmodel",
+    name: "Qwen3.7-Plus",
+    contextWindow: 1e6,
+    supportsImage: true,
+    supportsThinking: true,
+    priceFactor: 0.04,
+    supportsDisable: true,
+    promotion: { active: true, discountFactor: 0.4, beforePromotionPriceFactor: 0.1, windowStart: "22:00", windowEnd: "08:00", badgeZh: "\u9519\u5CF04\u6298" }
+  },
+  // CN 独有：Qwen3.7-Flash（国际版目录无此 key）
+  // ⚠️ 目录里**完全没有 `thinking_config`** → 不可选档位（IDE 显示「不支持」）。
+  { id: "q37fmodel", name: "Qwen3.7-Flash", contextWindow: 1e6, supportsImage: true, supportsThinking: true, priceFactor: 0.1 },
+  // ⚠️ CN 的 `max_input_tokens` 是 96000，但档位表与其它模型一样有 1M 档；
+  // 官方客户端只认档位表 → **填 1M**（用户 2026-09-27 定：档位表有 1M 就填 1M）。
+  // 实测只探到 800,000 目标 → 服务端计入 **852,951** 通过，985,000 时越界且
+  // **只回 `Internal Server Error`（未给出区间）**，故它的真实天花板未探明；
+  // 但 1M × 0.8 = 800K 的压缩阈值低于 852,951 这个已证安全点，故 1M 在 DSH 侧安全。
+  { id: "dmodel", name: "DeepSeek-V4-Pro", contextWindow: 1e6, supportsImage: true, supportsThinking: true, priceFactor: 0.5, efforts: ["high", "max"], defaultEffort: "max", supportsDisable: true },
+  // ⚠️ CN 的 `is_reasoning` 为 false（国际版为 true），故不声明 supportsThinking。
+  // 实测最大窗口：938,000 目标 → 服务端计入 **999,991** 通过（连续 3 次可复现），
+  // 939,000 时越界（`Internal Server Error`）→ 真实上限≈1,000,000。填 1M。
+  { id: "dfmodel", name: "DeepSeek-Flash", contextWindow: 1e6, supportsImage: true, priceFactor: 0.1, efforts: ["high", "max", "low"], defaultEffort: "max", supportsDisable: true },
+  // ⚠️ `gmodel` / `gfmodel` / `kmodel*` 有档位但**无 `disabled` 分支** → 不能关闭。
+  { id: "gmodel", name: "GLM-5.3", contextWindow: 1e6, supportsImage: true, supportsThinking: true, priceFactor: 0.8, efforts: ["high", "low", "max"], defaultEffort: "max" },
+  { id: "gfmodel", name: "GLM-5.3-Flash", contextWindow: 1e6, supportsImage: true, supportsThinking: true, priceFactor: 0.1, efforts: ["high", "max"], defaultEffort: "max" },
+  // CN 独有：GLM-5.2（国际版目录无此 key）
+  { id: "gm51model", name: "GLM-5.2", contextWindow: 1e6, supportsImage: true, supportsThinking: true, priceFactor: 0.6, efforts: ["high", "max"], defaultEffort: "max", supportsDisable: true },
+  { id: "kmodel_latest", name: "Kimi-K3", contextWindow: 1e6, supportsImage: true, priceFactor: 1.4, efforts: ["high", "low", "max"], defaultEffort: "max" },
+  { id: "kmodel", name: "Kimi-K2.8-Preview", contextWindow: 1e6, supportsImage: true, supportsThinking: true, priceFactor: 0.8, efforts: ["high", "low", "max"], defaultEffort: "max" },
+  // ⚠️ 版本是 **M2.7**（国际版 M3），且 CN 的 `is_vl` 为 false，故两个标记都不写。
+  // ⚠️ 唯一档位表只有 200K 一档的 CN 模型 —— 不要跟着其它条改成 1M。
+  // ⚠️ 目录里也**没有 `thinking_config`** → 不可选档位（与 IDE「不支持」一致）。
+  { id: "mmodel", name: "MiniMax-M2.7", contextWindow: 2e5, priceFactor: 0.2 }
+];
+var QODER_CN = {
+  // ⚠️ id 不带连字符：它同时是 cordis 服务名（`qodercnAuth`）、LLM 路由名
+  // （`llm-qodercn`）与凭据 ref 前缀（`QODERCN_ACCESS_TOKEN`）的组成部分，
+  // 带连字符会让服务名不符合 camelCase 惯例。
+  id: "qodercn",
+  displayName: "Qoder (\u4E2D\u56FD\u7248)",
+  // E4：CN endpoint-cache.json + asar `environments.prod`（website/auth/collaboration
+  // 三个都指向 qoder.cn，openApi 指向 openapi.qoder.com.cn）。
+  authBase: "https://qoder.cn",
+  openApiBase: "https://openapi.qoder.com.cn",
+  // ⚠️ CN **没有**可用的公开 OpenAI 兼容端点：实测
+  // `gateway.qoder.com.cn/model/v1/chat/completions` 与
+  // `openapi.qoder.com.cn/model/v1/chat/completions` 都回 503（alb 无上游路由）。
+  // 而 `inferBase` 在本代码里**没有任何调用方**（公开端点方案早已被加密
+  // 端点取代，见 `QODER_CHAT_PATH` 同样无人使用），故这里填成与
+  // `encryptedInferBase` 同值仅表示「没有独立公开端点」，**不要**据此发请求。
+  // 不删该字段：删除属于与本任务无关的重构，且会牵动国际版注释。
+  inferBase: "https://gateway.qoder.com.cn",
+  // E4 + E9：`algo` 网关在 CN 换域名，路径与协议同形
+  // （零凭据 POST 的错误响应形态与国际版逐字节一致）。
+  encryptedInferBase: "https://gateway.qoder.com.cn",
+  // CN 只有这一个 `/algo` 网关（`openapi`/`inferBase` 都不承载它）。
+  inferHostFallbacks: [],
+  // E2：取自 CN asar 的 `Vpe.authClientIds.prod`。
+  // ⚠️ **与国际版完全不同** —— 国际版两个 id 在 CN asar 里命中 0 次。
+  // 用错的症状是「授权页 302 正常、点击授权后报参数无效」，
+  // 故**不能**靠探测入口验证，必须真实登录闭环（tests/e2e/qodercn-probe）。
+  clientId: "732aef47-9cf2-46a2-95fe-4cebb5d0d1fa",
+  // E2：CN 的 `authClientIds.test` 与 `prod` **同一个值**，因此不存在国际版
+  // `J_a` / `G_a` 被读反的那类风险。字段仍保留以免改动 `QoderProduct` 形状。
+  testClientId: "732aef47-9cf2-46a2-95fe-4cebb5d0d1fa",
+  // 沿用国际版的 **CLI** 身份（源码 `Fp()` 默认值）。
+  // ⚠️ CN 桌面端自己用的是 `Fh`（clientType 10 / businessProduct 'app' /
+  // sessionType 'app' / scene 'app'）。插件走 CLI 身份在国际版实测可用；
+  // CN 是否接受由 e2e 对话探针验证 —— 若被拒，改这一组值，
+  // 但**不要**顺手把下面 `sashClientType` 一起改（那是两个不同身份，
+  // 见 `QoderProduct.sashClientType` 的注释）。
+  clientMetadata: {
+    client_type: "5",
+    business_product: "cli",
+    business_type: "agent",
+    scene: "assistant"
+  },
+  // E10：CN asar 里同样是 `Fh = Object.freeze({ clientType: 10, … })`。
+  sashClientType: "10",
+  // E11：CN asar 的 sash 请求头 UA 恒为 `"Qoder"`，与国际版一致。
+  userAgentPrefix: "qoder",
+  defaultCredentialRef: "QODERCN_ACCESS_TOKEN",
+  fallbackModels: QODER_CN_FALLBACK_MODELS,
+  catalogSnapshotDate: "2026-09-27"
+};
+var ALL_QODER_PRODUCTS = [QODER, QODER_CN];
+function qoderProductById(id) {
+  return ALL_QODER_PRODUCTS.find((product) => product.id === id);
 }
 
 // vendor/channel-pack/src/qoder-wasm.ts
@@ -40107,7 +40452,7 @@ function compatibleHarnessPromptMessage(message2) {
 
 // vendor/channel-pack/src/qoder-wasm.ts
 var WASM_PATH = resolve(dirname(fileURLToPath(import.meta.url)), "qoder-auth-wasm.wasm");
-var COSY_VERSION = "1.1.49";
+var COSY_VERSION = "1.1.102";
 var IMPORT_MODULE = "./qoder_auth_wasm_bg.js";
 function buildQoderInferPayload(ask, requestId = crypto.randomUUID()) {
   const isReasoning = ask.isReasoning ?? false;
@@ -40423,38 +40768,100 @@ var QoderEncryptedInfer = class _QoderEncryptedInfer {
         );
       })
     );
-    const readResultString = (invoke) => {
-      let out = "";
-      let outPtr = 0;
-      let outLen = 0;
-      const v = g.view();
-      const stack = g.exports.__wbindgen_add_to_stack_pointer(-16);
-      try {
-        invoke(stack, result);
-        outPtr = v.getInt32(stack + 0, true);
-        outLen = v.getInt32(stack + 4, true);
-        out = outPtr ? g.readString(outPtr, outLen) : "";
-      } finally {
-        g.exports.__wbindgen_add_to_stack_pointer(16);
-        if (outPtr) g.exports.__wbindgen_export4(outPtr, outLen, 1);
-      }
-      return out;
-    };
     try {
-      const headerMap = g.takeObject(g.exports.requestresult_headers(result));
-      const headers = {};
-      if (headerMap instanceof Map) {
-        for (const [k, v] of headerMap) headers[String(k)] = String(v);
-      }
-      return {
-        // ⚠️ 参数顺序：(栈指针, ptr) —— 与直觉相反
-        url: readResultString((stack, ptr) => g.exports.requestresult_url(stack, ptr)),
-        headers,
-        body: readResultString((stack, ptr) => g.exports.requestresult_body(stack, ptr))
-      };
+      return this.extractRequestResult(result);
     } finally {
       g.exports.__wbg_requestresult_free(result);
     }
+  }
+  /**
+   * 构造**任意**加密请求（url / headers / body），用于非推理端点。
+   *
+   * 实测（2026-12-01）：`GET /api/v2/model/list`（`host = encryptedInferBase`、
+   * `path = '/api/v2/model/list'`、`method = 'GET'`、`authFlag = 'auth'`、
+   * `body = ''`、`extraHeaders = '{}'`）可拿到真实模型目录 JSON。
+   *
+   * ⚠️ 结果对象的提取与释放**与 `prepareInfer` 共用同一份实现**
+   * （{@link extractRequestResult} + `finally` 里的 `__wbg_requestresult_free`）——
+   * 两处各写一遍必然漂移，而漂移的形态是「一条路径泄漏 wasm 内存」。
+   */
+  prepareRequest(options) {
+    const g = this.g;
+    const method = options.method ?? "GET";
+    const authFlag = options.auth === false ? "" : "auth";
+    const body = options.body ?? "";
+    const extraHeaders = JSON.stringify(options.extraHeaders ?? {});
+    const result = g.withStrings(
+      [this.host, options.path, method, authFlag, body, extraHeaders],
+      ([host, path2, verb, auth, payload, extra], [hostLen, pathLen, verbLen, authLen, payloadLen, extraLen]) => g.callPointer((stack) => {
+        g.exports.qodercontext_prepareRequest(
+          stack,
+          this.context,
+          host,
+          hostLen,
+          path2,
+          pathLen,
+          verb,
+          verbLen,
+          auth,
+          authLen,
+          payload,
+          payloadLen,
+          extra,
+          extraLen
+        );
+      })
+    );
+    try {
+      return this.extractRequestResult(result);
+    } finally {
+      g.exports.__wbg_requestresult_free(result);
+    }
+  }
+  /**
+   * 读 `RequestResult` 里的一个字符串字段（`requestresult_url` / `_body`）。
+   *
+   * ⚠️ 返回的缓冲区由 **JS** 负责释放（wasm 侧不回收），故在 `finally` 里
+   * 调 `__wbindgen_export4`；但**输入**缓冲区不能这样释放（Rust 接管所有权，
+   * 再释放会 double free，见 `withStrings` 的注释与 #895）。
+   */
+  readResultString(result, invoke) {
+    const g = this.g;
+    let out = "";
+    let outPtr = 0;
+    let outLen = 0;
+    const v = g.view();
+    const stack = g.exports.__wbindgen_add_to_stack_pointer(-16);
+    try {
+      invoke(stack, result);
+      outPtr = v.getInt32(stack + 0, true);
+      outLen = v.getInt32(stack + 4, true);
+      out = outPtr ? g.readString(outPtr, outLen) : "";
+    } finally {
+      g.exports.__wbindgen_add_to_stack_pointer(16);
+      if (outPtr) g.exports.__wbindgen_export4(outPtr, outLen, 1);
+    }
+    return out;
+  }
+  /**
+   * 把 `RequestResult` 拆成 `{ url, headers, body }`。
+   *
+   * ⚠️ 调用方**必须**在 `finally` 里释放 `result`（`__wbg_requestresult_free`）——
+   * 本方法只读，不拥有它的生命周期。
+   */
+  extractRequestResult(result) {
+    const g = this.g;
+    const headerMap = g.takeObject(g.exports.requestresult_headers(result));
+    const headers = {};
+    if (headerMap instanceof Map) {
+      for (const [k, v] of headerMap) headers[String(k)] = String(v);
+    }
+    return {
+      // ⚠️ 参数顺序：(栈指针, ptr) —— 与直觉相反
+      url: this.readResultString(result, (stack, ptr) => g.exports.requestresult_url(stack, ptr)),
+      headers,
+      body: this.readResultString(result, (stack, ptr) => g.exports.requestresult_body(stack, ptr))
+    };
   }
   /**
    * Release the wasm `QoderContext` this client owns.
@@ -40471,6 +40878,247 @@ var QoderEncryptedInfer = class _QoderEncryptedInfer {
     if (this.context) this.g.exports.__wbg_qodercontext_free(this.context);
   }
 };
+
+// vendor/channel-pack/src/qoder.ts
+var QODER_REQUEST_TIMEOUT_MS = 3e4;
+var QODER_LOGIN_TIMEOUT_MS = 3e5;
+var QODER_POLL_INTERVAL_MS = 1e3;
+var QODER_POLL_MAX_FAILURES = 5;
+var QODER_DEVICE_SELECT_PATH = "/device/selectAccounts";
+var QODER_POLL_PATH = "/api/v1/deviceToken/poll";
+var QODER_REFRESH_PATH = "/api/v1/deviceToken/refresh";
+var QODER_USERINFO_PATH = "/api/v1/userinfo";
+var PKCE_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~";
+function createQoderPkce() {
+  const length = 43 + Math.floor(86 * Math.random());
+  const bytes = randomBytes3(length);
+  let verifier = "";
+  for (let i = 0; i < length; i++) {
+    verifier += PKCE_ALPHABET[bytes[i] % PKCE_ALPHABET.length];
+  }
+  const challenge = createHash3("sha256").update(verifier).digest().toString("base64").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  return { verifier, challenge };
+}
+function createQoderDeviceSession(machineId) {
+  return {
+    pkce: createQoderPkce(),
+    nonce: randomUUID(),
+    machineId: machineId ?? randomUUID()
+  };
+}
+function buildQoderAuthUrl(session, product) {
+  const query = new URLSearchParams({
+    challenge: session.pkce.challenge,
+    challenge_method: "S256",
+    nonce: session.nonce,
+    machine_id: session.machineId,
+    client_id: product.clientId
+  });
+  return `${product.authBase}${QODER_DEVICE_SELECT_PATH}?${query.toString()}`;
+}
+function buildQoderPollUrl(session, product) {
+  const query = new URLSearchParams({
+    nonce: session.nonce,
+    verifier: session.pkce.verifier,
+    challenge_method: "S256"
+  });
+  return `${product.openApiBase}${QODER_POLL_PATH}?${query.toString()}`;
+}
+function readString(source, keys) {
+  for (const key of keys) {
+    const value = source[key];
+    if (typeof value === "string" && value.length > 0) return value;
+  }
+  return void 0;
+}
+function readTimestamp(value) {
+  if (typeof value === "number" && Number.isFinite(value) && value > 0) {
+    return value < 1e12 ? Math.round(value * 1e3) : Math.round(value);
+  }
+  if (typeof value === "string" && value.length > 0) {
+    const parsed = Date.parse(value);
+    return Number.isFinite(parsed) ? parsed : void 0;
+  }
+  return void 0;
+}
+function parseQoderTokenPayload(value) {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return { accessToken: "" };
+  }
+  const source = value;
+  const accessToken = readString(source, ["token", "device_token", "access_token"]) ?? "";
+  const refreshToken2 = readString(source, ["refresh_token", "refreshToken"]);
+  const expiresAt = readTimestamp(source.expires_at ?? source.expiresAt);
+  const refreshTokenExpiresAt = readTimestamp(
+    source.refresh_token_expires_at ?? source.refreshTokenExpiresAt
+  );
+  const uid = readString(source, ["user_id", "userId"]);
+  const userName = readString(source, ["user_name", "userName"]);
+  return {
+    accessToken,
+    ...refreshToken2 === void 0 ? {} : { refreshToken: refreshToken2 },
+    ...expiresAt === void 0 ? {} : { expiresAt },
+    ...refreshTokenExpiresAt === void 0 ? {} : { refreshTokenExpiresAt },
+    ...uid === void 0 ? {} : { uid },
+    ...userName === void 0 ? {} : { userName }
+  };
+}
+function buildQoderCredential(payload, extra) {
+  const nickname = extra.nickname !== void 0 && extra.nickname.length > 0 ? extra.nickname : payload.userName;
+  return {
+    security_oauth_token: payload.accessToken,
+    access_token: payload.accessToken,
+    ...payload.refreshToken === void 0 ? {} : { refresh_token: payload.refreshToken },
+    ...payload.expiresAt === void 0 ? {} : { expire_time: payload.expiresAt },
+    ...payload.refreshTokenExpiresAt === void 0 ? {} : { refresh_token_expire_time: payload.refreshTokenExpiresAt },
+    machine_id: extra.machineId,
+    ...payload.uid === void 0 ? {} : { uid: payload.uid },
+    ...nickname === void 0 || nickname.length === 0 ? {} : { nickname }
+  };
+}
+function qoderCredentialExpiresAtMs(credential) {
+  return credential.expire_time;
+}
+function isQoderRefreshable(credential) {
+  return typeof credential.refresh_token === "string" && credential.refresh_token.length > 0;
+}
+function isQoderExpired(credential, nowMs = Date.now()) {
+  const expiresAt = qoderCredentialExpiresAtMs(credential);
+  return expiresAt !== void 0 && expiresAt <= nowMs;
+}
+function qoderRefreshBody(credential) {
+  return {
+    refresh_token: credential.refresh_token ?? "",
+    machine_id: credential.machine_id
+  };
+}
+function qoderBearerToken(credential) {
+  const token = credential.security_oauth_token;
+  if (typeof token === "string" && token.length > 0) return token;
+  return typeof credential.access_token === "string" ? credential.access_token : "";
+}
+function applyQoderRefresh(credential, payload) {
+  const next = buildQoderCredential(payload, {
+    machineId: credential.machine_id,
+    ...credential.nickname === void 0 ? {} : { nickname: credential.nickname }
+  });
+  if (next.refresh_token === void 0 && credential.refresh_token !== void 0) {
+    next.refresh_token = credential.refresh_token;
+  }
+  if (next.uid === void 0 && credential.uid !== void 0) {
+    next.uid = credential.uid;
+  }
+  return next;
+}
+async function fetchQoderUserNickname(credential, product, fetcher = fetch) {
+  try {
+    const response = await fetcher(`${product.openApiBase}${QODER_USERINFO_PATH}`, {
+      method: "GET",
+      headers: {
+        Accept: "application/json",
+        Authorization: `Bearer ${credential.security_oauth_token || credential.access_token}`
+      }
+    });
+    if (!response.ok) return void 0;
+    const body = await response.json();
+    if (typeof body !== "object" || body === null) return void 0;
+    const name2 = body.name;
+    if (typeof name2 !== "string") return void 0;
+    const trimmed = name2.trim();
+    return trimmed.length > 0 ? trimmed : void 0;
+  } catch {
+    return void 0;
+  }
+}
+function withQoderNickname(credential, nickname) {
+  if (nickname === void 0 || nickname.length === 0) return credential;
+  return { ...credential, nickname };
+}
+var QODER_REMOTE_CATALOG_TIMEOUT_MS = 15e3;
+function isUsableCatalogCredential(value) {
+  if (value === null || typeof value !== "object") return false;
+  const credential = value;
+  return typeof credential.access_token === "string" && credential.access_token.length > 0 && typeof credential.machine_id === "string" && credential.machine_id.length > 0;
+}
+async function fetchQoderRemoteModels(product, resolveCredential, options = {}) {
+  const fetchImpl = options.fetchImpl ?? fetch;
+  const candidates = [];
+  const seen = /* @__PURE__ */ new Set();
+  const push = (value) => {
+    if (!isUsableCatalogCredential(value)) return;
+    const identity = `${value.uid ?? ""}:${value.security_oauth_token ?? value.access_token}`;
+    if (seen.has(identity)) return;
+    seen.add(identity);
+    candidates.push(value);
+  };
+  for (const candidate of options.candidates ?? []) push(candidate);
+  try {
+    push(await resolveCredential());
+  } catch {
+  }
+  if (candidates.length === 0) return [];
+  const hosts = qoderModelListHosts(product);
+  for (const candidate of candidates) {
+    let credential = candidate;
+    if (credential.uid === void 0 || credential.uid.length === 0) {
+      try {
+        credential = await options.resolveUid?.(credential) ?? credential;
+      } catch {
+        continue;
+      }
+    }
+    if (credential.uid === void 0 || credential.uid.length === 0) continue;
+    for (const host of hosts) {
+      const models = await probeQoderCatalogHost(product, host, credential, fetchImpl, options);
+      if (models.length > 0) return models;
+    }
+  }
+  return [];
+}
+async function probeQoderCatalogHost(product, host, credential, fetchImpl, options) {
+  let request2;
+  const client = await QoderEncryptedInfer.create({
+    user: {
+      uid: credential.uid,
+      securityOauthToken: qoderBearerToken(credential)
+    },
+    machineId: credential.machine_id,
+    metadata: { ...product.clientMetadata },
+    host,
+    ...options.clientVersion === void 0 ? {} : { clientVersion: options.clientVersion }
+  });
+  try {
+    request2 = client.prepareRequest({
+      path: QODER_MODEL_LIST_PATH,
+      method: "GET",
+      auth: true,
+      body: "",
+      extraHeaders: { Accept: "application/json" }
+    });
+  } finally {
+    client.dispose();
+  }
+  const deadline = new AbortController();
+  const timeout = setTimeout(
+    () => deadline.abort(new Error("qoder: \u76EE\u5F55\u63A2\u6D4B\u8D85\u65F6")),
+    options.timeoutMs ?? QODER_REMOTE_CATALOG_TIMEOUT_MS
+  );
+  const signal = options.signal === void 0 ? deadline.signal : AbortSignal.any([options.signal, deadline.signal]);
+  try {
+    const response = await fetchImpl(request2.url, { method: "GET", headers: request2.headers, signal });
+    if (!response.ok) return [];
+    const text = await response.text();
+    try {
+      return parseQoderModelCatalogResponse(JSON.parse(text));
+    } catch {
+      return [];
+    }
+  } catch {
+    return [];
+  } finally {
+    clearTimeout(timeout);
+  }
+}
 
 // vendor/channel-pack/src/qoder-envelope.ts
 import { LlmError as LlmError7 } from "@deepseek-ai/dsh-llm";
@@ -40579,353 +41227,6 @@ function unwrapQoderEnvelopeStream(response, label) {
     statusText: response.statusText,
     headers: { "Content-Type": "text/event-stream" }
   });
-}
-
-// vendor/channel-pack/src/qoder-product.ts
-function qoderCatalogInfo(product) {
-  return {
-    source: "static-snapshot",
-    snapshotDate: product.catalogSnapshotDate,
-    pricing: "reference-only",
-    refreshSupported: false,
-    refreshUnavailableReason: "missing-authorized-catalog-contract"
-  };
-}
-var QODER_FALLBACK_MODELS = [
-  // ⚠️ 全部数值逐条对照本机 catalog-v6 实测（2026-09-21）。早期版本多处为
-  // 手工估值，与真实值**大范围不符**（14 个模型有偏差，如 `smodel` 写 3.2
-  // 实际 8、`qmodel_38max` 写 0.5 实际 0.2），用户据此报障。
-  // 改动本表时必须重新对照 catalog，不要凭印象填。
-  //
-  // 字段顺序：id, 展示名, 上下文, vl, reasoning, free, 倍率
-  //
-  // ⚠️ `contextWindow` 取官方档位表 `context_config` 的**最大档**，不是 `max_input_tokens`
-  // —— 与本文件 CN 表的同一口径，完整论证见那份表的注释与 AGENTS.md「2.1」。
-  // 国际版客户端里该判定的实现与 CN **逐字符同构**
-  // （`function LV(A,e){…let i=Jqr(A);if(i)return i.includes(t);…max_input_tokens…}`，
-  // 由 `scripts/probe-qoder-intl-window-logic.mjs` 复核），故同一条结论成立。
-  // 本表 17 条的档位表实测（`scripts/probe-qoder-windows.mjs intl`）：
-  // 除 `auto` 无档位表外**全部含 1M 档**（`performance` 是 {272K,400K,1M}、
-  // `efficient` 默认档为 400K）。
-  //
-  // ⚠️ **国际版的「服务端真能收多少」未实测**：`api2.qoder.sh` 在本机网络下
-  // 恒定 HTTP/2 `NGHTTP2_INTERNAL_ERROR`（连 1K 的最小请求也不通），
-  // 故本表依据是「客户端逻辑 + 目录档位表」，**不是** CN 那样的实发验证。
-  // 若将来国际版可用，应按 `probe-qoder-context-needle.mjs` 复核一遍。
-  //
-  // ⚠️ **思考档位**（`efforts` / `defaultEffort` / `supportsDisable`）逐条对照
-  // 客户端算法复刻结果（`scripts/probe-qoder-effort-fields.mjs`，按 `$lc` 顺序
-  // 逐字段试、再过白名单 `Qj`）。本表的档位来自目录 `thinking_config.enabled.efforts`。
-  { id: "auto", name: "Auto", contextWindow: 2e5, supportsImage: true, supportsThinking: false, priceFactor: 0.5 },
-  { id: "ultimate", name: "Ultimate", contextWindow: 1e6, supportsImage: true, supportsThinking: true, priceFactor: 2, efforts: ["xhigh", "high", "low", "max", "medium"], defaultEffort: "high", supportsDisable: true },
-  // ⚠️ `is_reasoning: false` 但 `thinking_config.enabled` 为真 —— 上游确实
-  // 提供档位选择，故 `efforts` 保留；而请求体的 `isReasoning` 取 `is_reasoning`。
-  // ⚠️ 档位表是 {272K(default), 400K, 1M}，取最大档。
-  { id: "performance", name: "Performance", contextWindow: 1e6, supportsImage: true, supportsThinking: false, priceFactor: 1.1, efforts: ["xhigh", "high", "low", "max", "medium"], defaultEffort: "medium", supportsDisable: true },
-  // ⚠️ 档位表 {200K, 400K(default), 1M} —— 唯一默认档不是 200K 的国际版模型。
-  { id: "efficient", name: "Efficient", contextWindow: 1e6, supportsImage: true, supportsThinking: false, priceFactor: 0.3 },
-  // ⚠️ `smodel` / `cmodel` 有 5 档但**无 `disabled` 分支** → 不能关闭思考。
-  { id: "smodel", name: "Sonus", contextWindow: 1e6, supportsImage: true, supportsThinking: true, priceFactor: 8, efforts: ["xhigh", "high", "low", "max", "medium"], defaultEffort: "high" },
-  { id: "cmodel", name: "Cantus", contextWindow: 1e6, supportsImage: true, supportsThinking: true, priceFactor: 4, efforts: ["xhigh", "high", "low", "max", "medium"], defaultEffort: "high" },
-  // 免费额度模型（is_free=true）：e2e 探针默认用它们以免消耗积分。
-  // ⚠️ `priceFactor` 是**采集时刻的生效价**（窗口内为折后价），原价在
-  // `promotion.beforePromotionPriceFactor`；展示时本地推算当前价。
-  {
-    // ⚠️ 默认档与国际版其他模型不同：这里是 `xhigh`（CN 同模型是 `medium`）。
-    id: "qmodel_38max",
-    name: "Qwen3.8-Max",
-    contextWindow: 1e6,
-    supportsImage: true,
-    supportsThinking: true,
-    isFree: true,
-    priceFactor: 0.2,
-    efforts: ["xhigh", "low", "medium"],
-    defaultEffort: "xhigh",
-    supportsDisable: true,
-    promotion: { active: true, discountFactor: 0.4, beforePromotionPriceFactor: 0.5, windowStart: "22:00", windowEnd: "08:00", badgeZh: "\u9519\u5CF0 4 \u6298" }
-  },
-  {
-    // ⚠️ `priceFactor: 0` 是**免费**（实测），不是缺失 —— 见接口注释。
-    id: "qfmodel",
-    name: "Qwen3.8-Flash",
-    contextWindow: 1e6,
-    supportsImage: true,
-    supportsThinking: true,
-    isFree: true,
-    priceFactor: 0,
-    originalPriceFactor: 0.1,
-    efforts: ["xhigh", "low", "medium"],
-    defaultEffort: "medium",
-    supportsDisable: true
-  },
-  {
-    // 限时免费活动模型 HungerG（2026-11-26 实测 `/algo/api/v2/model/list` app/ide 目录真实 key=`hmodel`；
-    // 传展示名 `HungerG` 会触发国际版 112 pricingUrl 拒绝、CN 静默回落 auto）。
-    id: "hmodel",
-    name: "HungerG",
-    contextWindow: 1e6,
-    supportsImage: true,
-    supportsThinking: true,
-    isFree: true,
-    priceFactor: 0,
-    originalPriceFactor: 0,
-    efforts: ["high", "max", "low"],
-    defaultEffort: "max",
-    supportsDisable: true
-  },
-  // ⚠️ 这两个模型目录里**只有 `disabled` + `enabled.is_default`，没有 `efforts`**
-  // —— 即官方只提供「关闭思考」一个选项（用户 2026-09-28 确认：
-  // 「上面两个没有思考档位就是关闭的意思」）。故 `efforts` 留空，
-  // 由 `supportsDisable` 表达，适配器会追加 `none`（复刻客户端 `gU()`）。
-  {
-    id: "qmodel_latest",
-    name: "Qwen3.7-Max",
-    contextWindow: 1e6,
-    supportsImage: true,
-    supportsThinking: false,
-    priceFactor: 0.1,
-    originalPriceFactor: 0.5,
-    supportsDisable: true,
-    promotion: { active: true, discountFactor: 0.2, beforePromotionPriceFactor: 0.5, windowStart: "22:00", windowEnd: "08:00", badgeZh: "\u9519\u5CF0 2 \u6298" }
-  },
-  {
-    id: "qmodel",
-    name: "Qwen3.7-Plus",
-    contextWindow: 1e6,
-    supportsImage: true,
-    supportsThinking: false,
-    priceFactor: 0.04,
-    supportsDisable: true,
-    promotion: { active: true, discountFactor: 0.4, beforePromotionPriceFactor: 0.1, windowStart: "22:00", windowEnd: "08:00", badgeZh: "\u9519\u5CF0 4 \u6298" }
-  },
-  { id: "kmodel_latest", name: "Kimi-K3", contextWindow: 1e6, supportsImage: true, supportsThinking: false, priceFactor: 1.4, efforts: ["high", "low", "max"], defaultEffort: "max" },
-  // ⚠️ 该模型**未下发 `max_input_tokens`**（这正是「该字段不是权威值」的旁证）——
-  // 旧表因此退回 `context_config` 的**默认档** 200K，但官方客户端给用户选的是
-  // **最大档** 1M（`zX()` 只查成员资格，不限于默认档）。故取 1M。
-  { id: "kmodel", name: "Kimi-K2.8-Preview", contextWindow: 1e6, supportsImage: true, supportsThinking: false, priceFactor: 0.8, efforts: ["high", "low", "max"], defaultEffort: "max" },
-  { id: "gmodel", name: "GLM-5.3", contextWindow: 1e6, supportsImage: true, supportsThinking: true, priceFactor: 0.8, efforts: ["high", "low", "max"], defaultEffort: "max" },
-  { id: "gfmodel", name: "GLM-5.3-Flash", contextWindow: 1e6, supportsImage: true, supportsThinking: true, priceFactor: 0.1, efforts: ["high", "max"], defaultEffort: "max" },
-  { id: "dmodel", name: "DeepSeek-V4-Pro", contextWindow: 1e6, supportsImage: true, supportsThinking: true, priceFactor: 0.5, efforts: ["high", "max"], defaultEffort: "max", supportsDisable: true },
-  { id: "dfmodel", name: "DeepSeek-Flash", contextWindow: 1e6, supportsImage: true, supportsThinking: true, priceFactor: 0.1, efforts: ["high", "max", "low"], defaultEffort: "max", supportsDisable: true },
-  { id: "mmodel", name: "MiniMax-M3", contextWindow: 1e6, supportsImage: true, supportsThinking: false, priceFactor: 0.2 }
-];
-var QODER = {
-  id: "qoder",
-  displayName: "Qoder",
-  authBase: "https://qoder.com",
-  openApiBase: "https://openapi.qoder.sh",
-  inferBase: "https://api2-v2.qoder.sh",
-  encryptedInferBase: "https://api2.qoder.sh",
-  clientId: "e883ade2-e6e3-4d6d-adf7-f92ceff5fdcb",
-  testClientId: "e93fe488-5778-4c35-a6fc-0f54ed7b3139",
-  clientMetadata: {
-    client_type: "5",
-    business_product: "cli",
-    business_type: "agent",
-    scene: "assistant"
-  },
-  // 官方桌面客户端身份（源码常量 `Mh.clientType`）。仅用于 `/sash/` 端点。
-  sashClientType: "10",
-  userAgentPrefix: "qoder",
-  defaultCredentialRef: "QODER_ACCESS_TOKEN",
-  fallbackModels: QODER_FALLBACK_MODELS,
-  catalogSnapshotDate: "2026-09-21"
-};
-var QODER_CN_FALLBACK_MODELS = [
-  // ⚠️ 全部数值逐条对照本机 CN catalog-v6 的 chat 场景实解值（2026-09-27）。
-  // 国际版曾因为「手工估值 + 单测只断言 id 列表」让价格漂移长期未被发现
-  // （14 个模型有偏差，用户报障）。改本表必须重新跑探针对照。
-  //
-  // ⚠️ **`contextWindow` 取官方档位表 `context_config` 的最大档，不是 `max_input_tokens`。**
-  //
-  // 两个字段经常自相矛盾（CN `dmodel`：`max_input_tokens: 96000`，档位表却是
-  // `{200K, 400K, 1M}`），而**官方客户端只认后者**：`isContextWindowSupportedByModel()`
-  // 把值换算成整数后交给 `zX()`，`zX()` 一旦发现档位表存在就**只检查「是否为表内成员」**，
-  // 那条 `max_input_tokens` 兜底分支（`t <= n`）根本不会执行
-  // （asar 证据：`function zX(A,e){…let i=Yai(A);if(i)return i.includes(t);…}`）。
-  // 故照 `max_input_tokens` 填（180K / 96K）会让 DSH 远早于官方能力就触发压缩。
-  //
-  // 实测（2026-09-27，CN 网关加密端点，`scripts/probe-qoder-context-needle.mjs`）：
-  // `max_input_tokens` 与 `parameters.context_length` **都不构成**服务端约束 ——
-  // 同一份 400K 提示在声明 180K / 200K / 1M / 不发该字段时**全部完整送达**
-  // （`prompt_tokens` 一致）；声明 96K 的 `dmodel` 也照收 852K。
-  //
-  // ⚠️ **上限因模型而异，不是网关统一值**（这是被实测推翻的早期结论）。
-  // 逐模型实测的最大通过量（针埋在提示正中间，命中即证明未被截断）：
-  //
-  // | 模型 | 实测通过最大 | 服务端实际计入 | 越界点 | 越界错误形态 |
-  // |---|---|---|---|---|
-  // | `dfmodel` | 938,000 目标 | **999,991** | ≈1,002,000 | `Internal Server Error` |
-  // | `qfmodel` | 984,000 目标 | **983,490** | 990,000 | 参数错误 + `Range … [1, 983616]` |
-  // | `dmodel` | 800,000 目标 | **852,951** | 985,000 | `Internal Server Error` |
-  //
-  // ⚠️ **`983,616`（`1M − 16K`）只对报了它的那个模型成立，不能推广成全局上限** ——
-  // `dfmodel` 实测通过到 999,991，已超过该数。
-  //
-  // ⇒ **取值口径（用户 2026-09-27 定）**：**档位表有 1M 档就填 1M**。
-  // - `qfmodel` / `dfmodel` / `dmodel` 及以下各条：**填 1M**。
-  //   `qfmodel` 与 `dfmodel` 的实测已逼近 1M（983,490 / 999,991）；
-  //   `dmodel` 的实测只到 852,951（985,000 越界），但它是**档位表成员 1M**
-  //   —— 采信官方档位表，且 1M × 0.8 = 800K 的压缩阈值低于 852,951 这个
-  //   已知安全点，故填 1M 在 DSH 侧安全。
-  // - `mmodel`：档位表**只有 200K 一档**，故填 200K。
-  // - `auto`：无档位表，沿用 200K。
-  //
-  // ⚠️ **思考档位**（`efforts` / `defaultEffort` / `supportsDisable`）逐条对照
-  // 客户端算法复刻结果（`scripts/probe-qoder-effort-fields.mjs`）。三条口径：
-  // - `efforts` 取自目录 `thinking_config.enabled.efforts` 的**键**（目录原序）；
-  // - `defaultEffort` 取该对象里 `is_default: true` 的键；
-  // - `supportsDisable` = 目录存在 `thinking_config.disabled` 分支。
-  // ⚠️ **`qmodel` / `qmodel_latest` 只有「关闭思考」**：目录里它们的 `enabled`
-  // **没有 `efforts` 键**，只有 `disabled` + `enabled.is_default` ——
-  // 即官方就只提供「关」这一个选项（用户 2026-09-28 确认：
-  // 「上面两个没有思考档位就是关闭的意思」）。不要给它们补默认档位。
-  // ⚠️ `q37fmodel` / `mmodel` / `auto` **连 `thinking_config` 都没有** →
-  // 完全不可选（界面显示「当前模型未提供推理等级」，与 IDE 的「不支持」一致）。
-  { id: "auto", name: "Auto", contextWindow: 2e5, supportsImage: true, supportsThinking: true, priceFactor: 0.5 },
-  // 免费额度模型（isFree=true）：e2e 探针默认用它们，以免消耗积分。
-  {
-    id: "qmodel_38max",
-    name: "Qwen3.8-Max",
-    contextWindow: 1e6,
-    supportsImage: true,
-    supportsThinking: true,
-    isFree: true,
-    priceFactor: 0.2,
-    efforts: ["xhigh", "low", "medium"],
-    defaultEffort: "medium",
-    supportsDisable: true,
-    promotion: { active: true, discountFactor: 0.4, beforePromotionPriceFactor: 0.5, windowStart: "22:00", windowEnd: "08:00", badgeZh: "\u9519\u5CF0 4 \u6298" }
-  },
-  {
-    // ⚠️ `priceFactor: 0` 是**免费**，不是缺失 —— 0 是合法值，不能用 `> 0` 过滤。
-    // 实测最大窗口：984,000 目标 → 服务端计入 **983,490**（越界点 990,000，
-    // 越界时服务端回 `Range of input length should be [1, 983616]`）。填 1M。
-    id: "qfmodel",
-    name: "Qwen3.8-Flash",
-    contextWindow: 1e6,
-    supportsImage: true,
-    supportsThinking: true,
-    isFree: true,
-    priceFactor: 0,
-    originalPriceFactor: 0.1,
-    efforts: ["xhigh", "low", "medium"],
-    defaultEffort: "medium",
-    supportsDisable: true
-  },
-  {
-    // 限时免费活动模型 HungerG（2026-11-26 实测 CN `/algo/api/v2/model/list` app/ide 目录真实 key=`hmodel`，0.0x 免费）。
-    id: "hmodel",
-    name: "HungerG",
-    contextWindow: 1e6,
-    supportsImage: true,
-    supportsThinking: true,
-    isFree: true,
-    priceFactor: 0,
-    originalPriceFactor: 0,
-    efforts: ["high", "max", "low"],
-    defaultEffort: "max",
-    supportsDisable: true
-  },
-  {
-    // ⚠️ **没有 `efforts`，只有「关闭思考」**（见本表前的口径注释）。
-    id: "qmodel_latest",
-    name: "Qwen3.7-Max",
-    contextWindow: 1e6,
-    supportsImage: true,
-    supportsThinking: true,
-    priceFactor: 0.1,
-    supportsDisable: true,
-    promotion: { active: true, discountFactor: 0.2, beforePromotionPriceFactor: 0.5, windowStart: "22:00", windowEnd: "08:00", badgeZh: "\u9519\u5CF02\u6298" }
-  },
-  {
-    // ⚠️ 同上：只有「关闭思考」。
-    id: "qmodel",
-    name: "Qwen3.7-Plus",
-    contextWindow: 1e6,
-    supportsImage: true,
-    supportsThinking: true,
-    priceFactor: 0.04,
-    supportsDisable: true,
-    promotion: { active: true, discountFactor: 0.4, beforePromotionPriceFactor: 0.1, windowStart: "22:00", windowEnd: "08:00", badgeZh: "\u9519\u5CF04\u6298" }
-  },
-  // CN 独有：Qwen3.7-Flash（国际版目录无此 key）
-  // ⚠️ 目录里**完全没有 `thinking_config`** → 不可选档位（IDE 显示「不支持」）。
-  { id: "q37fmodel", name: "Qwen3.7-Flash", contextWindow: 1e6, supportsImage: true, supportsThinking: true, priceFactor: 0.1 },
-  // ⚠️ CN 的 `max_input_tokens` 是 96000，但档位表与其它模型一样有 1M 档；
-  // 官方客户端只认档位表 → **填 1M**（用户 2026-09-27 定：档位表有 1M 就填 1M）。
-  // 实测只探到 800,000 目标 → 服务端计入 **852,951** 通过，985,000 时越界且
-  // **只回 `Internal Server Error`（未给出区间）**，故它的真实天花板未探明；
-  // 但 1M × 0.8 = 800K 的压缩阈值低于 852,951 这个已证安全点，故 1M 在 DSH 侧安全。
-  { id: "dmodel", name: "DeepSeek-V4-Pro", contextWindow: 1e6, supportsImage: true, supportsThinking: true, priceFactor: 0.5, efforts: ["high", "max"], defaultEffort: "max", supportsDisable: true },
-  // ⚠️ CN 的 `is_reasoning` 为 false（国际版为 true），故不声明 supportsThinking。
-  // 实测最大窗口：938,000 目标 → 服务端计入 **999,991** 通过（连续 3 次可复现），
-  // 939,000 时越界（`Internal Server Error`）→ 真实上限≈1,000,000。填 1M。
-  { id: "dfmodel", name: "DeepSeek-Flash", contextWindow: 1e6, supportsImage: true, priceFactor: 0.1, efforts: ["high", "max", "low"], defaultEffort: "max", supportsDisable: true },
-  // ⚠️ `gmodel` / `gfmodel` / `kmodel*` 有档位但**无 `disabled` 分支** → 不能关闭。
-  { id: "gmodel", name: "GLM-5.3", contextWindow: 1e6, supportsImage: true, supportsThinking: true, priceFactor: 0.8, efforts: ["high", "low", "max"], defaultEffort: "max" },
-  { id: "gfmodel", name: "GLM-5.3-Flash", contextWindow: 1e6, supportsImage: true, supportsThinking: true, priceFactor: 0.1, efforts: ["high", "max"], defaultEffort: "max" },
-  // CN 独有：GLM-5.2（国际版目录无此 key）
-  { id: "gm51model", name: "GLM-5.2", contextWindow: 1e6, supportsImage: true, supportsThinking: true, priceFactor: 0.6, efforts: ["high", "max"], defaultEffort: "max", supportsDisable: true },
-  { id: "kmodel_latest", name: "Kimi-K3", contextWindow: 1e6, supportsImage: true, priceFactor: 1.4, efforts: ["high", "low", "max"], defaultEffort: "max" },
-  { id: "kmodel", name: "Kimi-K2.8-Preview", contextWindow: 1e6, supportsImage: true, supportsThinking: true, priceFactor: 0.8, efforts: ["high", "low", "max"], defaultEffort: "max" },
-  // ⚠️ 版本是 **M2.7**（国际版 M3），且 CN 的 `is_vl` 为 false，故两个标记都不写。
-  // ⚠️ 唯一档位表只有 200K 一档的 CN 模型 —— 不要跟着其它条改成 1M。
-  // ⚠️ 目录里也**没有 `thinking_config`** → 不可选档位（与 IDE「不支持」一致）。
-  { id: "mmodel", name: "MiniMax-M2.7", contextWindow: 2e5, priceFactor: 0.2 }
-];
-var QODER_CN = {
-  // ⚠️ id 不带连字符：它同时是 cordis 服务名（`qodercnAuth`）、LLM 路由名
-  // （`llm-qodercn`）与凭据 ref 前缀（`QODERCN_ACCESS_TOKEN`）的组成部分，
-  // 带连字符会让服务名不符合 camelCase 惯例。
-  id: "qodercn",
-  displayName: "Qoder (\u4E2D\u56FD\u7248)",
-  // E4：CN endpoint-cache.json + asar `environments.prod`（website/auth/collaboration
-  // 三个都指向 qoder.cn，openApi 指向 openapi.qoder.com.cn）。
-  authBase: "https://qoder.cn",
-  openApiBase: "https://openapi.qoder.com.cn",
-  // ⚠️ CN **没有**可用的公开 OpenAI 兼容端点：实测
-  // `gateway.qoder.com.cn/model/v1/chat/completions` 与
-  // `openapi.qoder.com.cn/model/v1/chat/completions` 都回 503（alb 无上游路由）。
-  // 而 `inferBase` 在本代码里**没有任何调用方**（公开端点方案早已被加密
-  // 端点取代，见 `QODER_CHAT_PATH` 同样无人使用），故这里填成与
-  // `encryptedInferBase` 同值仅表示「没有独立公开端点」，**不要**据此发请求。
-  // 不删该字段：删除属于与本任务无关的重构，且会牵动国际版注释。
-  inferBase: "https://gateway.qoder.com.cn",
-  // E4 + E9：`algo` 网关在 CN 换域名，路径与协议同形
-  // （零凭据 POST 的错误响应形态与国际版逐字节一致）。
-  encryptedInferBase: "https://gateway.qoder.com.cn",
-  // E2：取自 CN asar 的 `Vpe.authClientIds.prod`。
-  // ⚠️ **与国际版完全不同** —— 国际版两个 id 在 CN asar 里命中 0 次。
-  // 用错的症状是「授权页 302 正常、点击授权后报参数无效」，
-  // 故**不能**靠探测入口验证，必须真实登录闭环（tests/e2e/qodercn-probe）。
-  clientId: "732aef47-9cf2-46a2-95fe-4cebb5d0d1fa",
-  // E2：CN 的 `authClientIds.test` 与 `prod` **同一个值**，因此不存在国际版
-  // `J_a` / `G_a` 被读反的那类风险。字段仍保留以免改动 `QoderProduct` 形状。
-  testClientId: "732aef47-9cf2-46a2-95fe-4cebb5d0d1fa",
-  // 沿用国际版的 **CLI** 身份（源码 `Fp()` 默认值）。
-  // ⚠️ CN 桌面端自己用的是 `Fh`（clientType 10 / businessProduct 'app' /
-  // sessionType 'app' / scene 'app'）。插件走 CLI 身份在国际版实测可用；
-  // CN 是否接受由 e2e 对话探针验证 —— 若被拒，改这一组值，
-  // 但**不要**顺手把下面 `sashClientType` 一起改（那是两个不同身份，
-  // 见 `QoderProduct.sashClientType` 的注释）。
-  clientMetadata: {
-    client_type: "5",
-    business_product: "cli",
-    business_type: "agent",
-    scene: "assistant"
-  },
-  // E10：CN asar 里同样是 `Fh = Object.freeze({ clientType: 10, … })`。
-  sashClientType: "10",
-  // E11：CN asar 的 sash 请求头 UA 恒为 `"Qoder"`，与国际版一致。
-  userAgentPrefix: "qoder",
-  defaultCredentialRef: "QODERCN_ACCESS_TOKEN",
-  fallbackModels: QODER_CN_FALLBACK_MODELS,
-  catalogSnapshotDate: "2026-09-27"
-};
-var ALL_QODER_PRODUCTS = [QODER, QODER_CN];
-function qoderProductById(id) {
-  return ALL_QODER_PRODUCTS.find((product) => product.id === id);
 }
 
 // vendor/channel-pack/src/reasoning-ladder.ts
@@ -41622,6 +41923,7 @@ function resolveHeadersTimeoutMs() {
   const value = Number(process.env.DSH_QODER_HEADERS_TIMEOUT_MS);
   return Number.isFinite(value) && value > 0 ? value : 12e4;
 }
+var QODER_REMOTE_CATALOG_TTL_MS = 5 * 6e4;
 var QoderAdapter = class extends LlmAdapter4 {
   constructor(options) {
     super();
@@ -41636,6 +41938,65 @@ var QoderAdapter = class extends LlmAdapter4 {
   fetchImpl;
   /** 产品级兜底模型索引（`product.fallbackModels` 的 id → 条目）。 */
   fallbackIndex;
+  /** 实时目录（探测成功前保持 undefined，界面回落快照）。 */
+  remoteModels;
+  /** 实时目录索引（`resolveModel` / `stream` / 模态判定共用）。 */
+  remoteIndex;
+  /** 实时目录的采集时刻（毫秒）；同时是「是否 live」的判据。 */
+  remoteFetchedAt;
+  /**
+   * 目录加载闸门：并发去重 + 失败/空结果冷却。
+   * 依据见 `src/remote-catalog-gate.ts`（首屏「加载模型巨长」的实测归因）。
+   */
+  catalogGate = new RemoteCatalogGate();
+  /** 本适配器是否接上了实时目录探测（`model.refresh` 用它判断能否承诺刷新）。 */
+  refreshSupported() {
+    return this.options.fetchRemoteModels !== void 0;
+  }
+  /** 清空实时目录缓存（账号续期/登录后必须调用：目录可能与旧账号绑定）。 */
+  invalidateCatalog() {
+    this.remoteModels = void 0;
+    this.remoteIndex = void 0;
+    this.remoteFetchedAt = void 0;
+    this.catalogGate.reset();
+  }
+  /**
+   * 强制重新探测实时目录（`model.refresh` 与登录/续期后使用）。
+   *
+   * @returns 是否真的拿到了非空实时目录。
+   */
+  async refreshRemoteModels() {
+    this.invalidateCatalog();
+    await this.ensureRemoteModels();
+    return this.remoteModels !== void 0;
+  }
+  /**
+   * 懒加载实时目录：TTL 内直接用缓存，过期才重探。
+   *
+   * 闸门挡两件事（见 `remote-catalog-gate.ts`）：`listModels` / `resolveModel` /
+   * `stream` 会被 DSH **并发**调用（一次拉取 × 每个模型），以及失败后的冷却。
+   */
+  async ensureRemoteModels() {
+    const fetchRemote = this.options.fetchRemoteModels;
+    if (fetchRemote === void 0) return;
+    const ttl = this.options.remoteCatalogTtlMs ?? QODER_REMOTE_CATALOG_TTL_MS;
+    if (this.remoteModels !== void 0 && this.remoteFetchedAt !== void 0 && this.now() - this.remoteFetchedAt < ttl) return;
+    await this.catalogGate.run(async () => {
+      const models = await fetchRemote();
+      if (models.length === 0) return false;
+      this.remoteModels = models;
+      this.remoteIndex = new Map(models.map((model) => [model.id, model]));
+      this.remoteFetchedAt = this.now();
+      return true;
+    });
+  }
+  /** 本次运行的目录来源元信息（`model.list` 播报给界面）。 */
+  catalogInfo() {
+    return qoderCatalogInfo(
+      this.product,
+      this.remoteFetchedAt === void 0 ? void 0 : { fetchedAt: this.remoteFetchedAt }
+    );
+  }
   /**
    * 可中止的休眠；信号中止时立即 resolve（不抛错，由调用方检查 signal）。
    *
@@ -41685,41 +42046,50 @@ var QoderAdapter = class extends LlmAdapter4 {
    * ⚠️ 兜底表是本地估计值，不是远端权威数据 —— 见 `qoder-product.ts` 的说明。
    */
   inputModalitiesFor(model) {
-    return this.fallbackIndex.get(model)?.supportsImage === true ? ["text", "image"] : ["text"];
+    return (this.remoteIndex ?? this.fallbackIndex).get(model)?.supportsImage === true ? ["text", "image"] : ["text"];
   }
-  /**
-   * 模型目录。
-   *
-   * **不发任何网络请求**：Qoder 的模型列表端点需要 WASM 签名
-   * （`qoder_auth_wasm`），本插件不实现，故恒用产品兜底表。
-   * 见设计文档 §2.6 与 `qoder-product.ts` 的 `fallbackModels` 说明。
-   */
+  /** 本适配器当前生效的模型目录（实时优先，未探测时回落快照）。 */
+  get currentModels() {
+    return this.remoteModels ?? this.product.fallbackModels;
+  }
+  /** 当前目录是否是**实时**探测结果（决定展示名格式与价格口径）。 */
+  get liveCatalog() {
+    return this.remoteModels !== void 0;
+  }
   /**
    * 完整模型目录（**不应用用户黑名单**），含最终展示名（倍率/免费标记）。
    *
    * 设置页必须渲染被关闭的模型（否则用户无法重新打开），而 `listModels` 会按
    * 黑名单过滤掉它们 —— RPC 层只能凭裸 id 补回，展示名与倍率随之丢失
    * （用户报障：「关闭的就没有显示倍率」）。详见 `model.list` 端点的注释。
+   *
+   * ⚠️ **同步**（RPC 层按同步接口调用）：实时目录由 `listModels()` 的
+   * `ensureRemoteModels()` 预热；未预热时这里如实返回快照目录。
    */
   listAllModels() {
-    return this.product.fallbackModels.map((model) => ({
+    const live = this.liveCatalog;
+    return this.currentModels.map((model) => ({
       id: model.id,
-      name: qoderDisplayName(model, this.product.catalogSnapshotDate)
+      name: qoderDisplayName(model, this.product.catalogSnapshotDate, live),
+      ...model.isFree === void 0 ? {} : { isFree: model.isFree }
     }));
   }
   async listModels(_provider) {
     if (!await providerCatalogVisible(this.options.accountPool, this.product.id)) return [];
+    await this.ensureRemoteModels();
     const disabled = this.options.accountPool?.disabledModelsFor(this.product.id);
-    const source = this.product.fallbackModels;
+    const live = this.liveCatalog;
+    const source = this.currentModels;
     const listed = disabled === void 0 || disabled.size === 0 ? source : source.filter((model) => !disabled.has(model.id));
     return listed.map((model) => ({
       provider: this.product.id,
       id: model.id,
       // 倍率拼进 `name`（**不是** `description`）：composer 的模型切换菜单
       // 只渲染 name，description 仅用于 /model 弹窗。见 qoderDisplayName。
-      name: qoderDisplayName(model, this.product.catalogSnapshotDate),
+      name: qoderDisplayName(model, this.product.catalogSnapshotDate, live),
       description: this.catalogDescription(),
-      inputModalities: this.inputModalitiesFor(model.id)
+      inputModalities: this.inputModalitiesFor(model.id),
+      ...model.isFree === void 0 ? {} : { isFree: model.isFree }
     }));
   }
   /**
@@ -41732,11 +42102,12 @@ var QoderAdapter = class extends LlmAdapter4 {
    * 我们应该按照他的设置给出可设置的档位选择」）。
    */
   async resolveModel(provider, model, _signal) {
-    const entry = this.fallbackIndex.get(model);
+    const entry = (this.remoteIndex ?? this.fallbackIndex).get(model);
+    const live = this.liveCatalog;
     const resolved = {
       provider,
       id: model,
-      name: entry === void 0 ? model : qoderDisplayName(entry, this.product.catalogSnapshotDate),
+      name: entry === void 0 ? model : qoderDisplayName(entry, this.product.catalogSnapshotDate, live),
       description: this.catalogDescription(),
       inputModalities: this.inputModalitiesFor(model)
     };
@@ -41760,7 +42131,10 @@ var QoderAdapter = class extends LlmAdapter4 {
     return resolved;
   }
   catalogDescription() {
-    return `Qoder \u9759\u6001\u76EE\u5F55\u5FEB\u7167\uFF08${this.product.catalogSnapshotDate}\uFF09\u3002\u6A21\u578B\u3001\u500D\u7387\u53CA\u514D\u8D39\u72B6\u6001\u53EF\u80FD\u5DF2\u8FC7\u671F\uFF0C\u4EC5\u4F9B\u53C2\u8003\uFF0C\u4E0D\u4EE3\u8868\u5F53\u524D\u4EF7\u683C\u6216\u5B9E\u9645\u6263\u8D39\u3002\u5F53\u524D\u4E0D\u652F\u6301\u8FDC\u7AEF\u76EE\u5F55\u5237\u65B0\uFF1B\u5237\u65B0\u8D26\u53F7\u3001\u4F59\u989D\u6216\u7B7E\u5230\u4E0D\u4F1A\u66F4\u65B0\u6A21\u578B\u5FEB\u7167\u3002`;
+    if (this.liveCatalog) {
+      return "Qoder \u5B9E\u65F6\u6A21\u578B\u76EE\u5F55\uFF08\u672C\u6B21\u4F1A\u8BDD\u4ECE /api/v2/model/list \u63A2\u6D4B\uFF09\u3002\u6A21\u578B\u3001\u500D\u7387\u4E0E\u514D\u8D39\u72B6\u6001\u5747\u4E3A\u5F53\u524D\u503C\uFF1B\u76EE\u5F55\u4F1A\u6309\u7F13\u5B58\u5468\u671F\u81EA\u52A8\u5237\u65B0\u3002";
+    }
+    return `Qoder \u9759\u6001\u76EE\u5F55\u5FEB\u7167\uFF08${this.product.catalogSnapshotDate}\uFF09\u3002\u6A21\u578B\u3001\u500D\u7387\u53CA\u514D\u8D39\u72B6\u6001\u53EF\u80FD\u5DF2\u8FC7\u671F\uFF0C\u4EC5\u4F9B\u53C2\u8003\uFF0C\u4E0D\u4EE3\u8868\u5F53\u524D\u4EF7\u683C\u6216\u5B9E\u9645\u6263\u8D39\u3002\u767B\u5F55\u8D26\u53F7\u540E\u81EA\u52A8\u63A2\u6D4B\u5B9E\u65F6\u76EE\u5F55\uFF0C\u4E5F\u53EF\u5728\u6A21\u578B\u9762\u677F\u624B\u52A8\u5237\u65B0\u3002`;
   }
   async prepareCall(provider, model, signal) {
     return {
@@ -41814,7 +42188,7 @@ var QoderAdapter = class extends LlmAdapter4 {
     const userText = typeof lastUser?.content === "string" ? lastUser.content : Array.isArray(lastUser?.content) ? lastUser.content.filter((block) => block.type === "text").map((block) => String(block.text ?? "")).join("") : "";
     const history2 = buildQoderHistory(messages);
     const tools = buildQoderTools(options.tools);
-    const fallback2 = this.fallbackIndex.get(options.model);
+    const fallback2 = (this.remoteIndex ?? this.fallbackIndex).get(options.model);
     const buildRequest = async (c) => {
       const client = await QoderEncryptedInfer.create({
         user: {
@@ -42197,8 +42571,13 @@ var QoderAdapter = class extends LlmAdapter4 {
     }
   }
 };
-function qoderDisplayName(model, snapshotDate) {
+function qoderDisplayName(model, snapshotDate, live) {
   const price = model.priceFactor;
+  if (live === true) {
+    const promo = model.promotion?.badgeZh;
+    const priceLabel = price === 0 ? " \xB7 \u514D\u8D39 x0" : price === void 0 ? "" : ` \xB7 x${price}`;
+    return `${model.name}${priceLabel}${promo === void 0 || promo.length === 0 ? "" : `\uFF08${promo}\uFF09`}`;
+  }
   const reference = snapshotDate === void 0 ? "\u4EC5\u53C2\u8003" : `${snapshotDate}\uFF0C\u4EC5\u53C2\u8003`;
   return `${model.name} \xB7 \u5FEB\u7167${price === void 0 ? "" : ` x${price}`}\uFF08${reference}\uFF09`;
 }
@@ -42469,8 +42848,8 @@ function parseTraeExchangeResponse(data) {
   const result = data.Result ?? data.result;
   if (typeof result !== "object" || result === null) return void 0;
   const r = result;
-  const accessToken = readStringField3(r, "Token") || readStringField3(r, "token") || readStringField3(r, "accessToken");
-  const refreshToken2 = readStringField3(r, "RefreshToken") || readStringField3(r, "refreshToken");
+  const accessToken = readStringField4(r, "Token") || readStringField4(r, "token") || readStringField4(r, "accessToken");
+  const refreshToken2 = readStringField4(r, "RefreshToken") || readStringField4(r, "refreshToken");
   if (accessToken.length === 0) return void 0;
   return {
     accessToken,
@@ -42484,16 +42863,16 @@ function parseTraeUserInfoResponse(data) {
   const result = data.Result ?? data.result;
   if (typeof result !== "object" || result === null) return void 0;
   const r = result;
-  const uid = readStringField3(r, "UserID") || readStringField3(r, "userId") || readStringField3(r, "uid");
+  const uid = readStringField4(r, "UserID") || readStringField4(r, "userId") || readStringField4(r, "uid");
   if (uid.length === 0) return void 0;
   return {
     uid,
-    screenName: readStringField3(r, "ScreenName") || readStringField3(r, "screenName") || uid,
-    enterpriseId: readStringField3(r, "EnterpriseID") || readStringField3(r, "enterpriseId") || "",
+    screenName: readStringField4(r, "ScreenName") || readStringField4(r, "screenName") || uid,
+    enterpriseId: readStringField4(r, "EnterpriseID") || readStringField4(r, "enterpriseId") || "",
     // ⚠️ 字段名是 **NonPlainTextMobile / NonPlainTextEmail**（不是 Mobile /
     // Phone / Email）—— 实测 `GetUserInfo` 只下发这两个脱敏形态。
-    phone: readStringField3(r, "NonPlainTextMobile") || readStringField3(r, "nonPlainTextMobile"),
-    email: readStringField3(r, "NonPlainTextEmail") || readStringField3(r, "nonPlainTextEmail")
+    phone: readStringField4(r, "NonPlainTextMobile") || readStringField4(r, "nonPlainTextMobile"),
+    email: readStringField4(r, "NonPlainTextEmail") || readStringField4(r, "nonPlainTextEmail")
   };
 }
 function buildTraeCredential(exchange, userInfo, session, nowMs = Date.now()) {
@@ -42584,7 +42963,7 @@ function readDetailMaxTokens(entry, preferredSuffix = "__dev") {
   const details = raw.filter(
     (item) => typeof item === "object" && item !== null
   );
-  const preferred = details.find((item) => readStringField3(item, "model_name").endsWith(preferredSuffix));
+  const preferred = details.find((item) => readStringField4(item, "model_name").endsWith(preferredSuffix));
   const chosen = preferred ?? details[0];
   if (chosen === void 0) return void 0;
   const value = readNumberField3(chosen, "max_tokens") ?? readNumberField3(chosen, "MaxTokens");
@@ -42602,12 +42981,12 @@ function readReasoningEffortConfig(entry) {
         options.push(item.trim());
       } else if (typeof item === "object" && item !== null) {
         const obj = item;
-        const wire = readStringField3(obj, "openclawLevel") || readStringField3(obj, "level") || readStringField3(obj, "Level");
+        const wire = readStringField4(obj, "openclawLevel") || readStringField4(obj, "level") || readStringField4(obj, "Level");
         if (wire.trim().length > 0) options.push(wire.trim());
       }
     }
   }
-  const defaultLevel = readStringField3(record, "default_level") || readStringField3(record, "DefaultLevel");
+  const defaultLevel = readStringField4(record, "default_level") || readStringField4(record, "DefaultLevel");
   const supportThinking = readBooleanField(record, "support_thinking") ?? readBooleanField(record, "SupportThinking");
   if (options.length === 0 && defaultLevel.length === 0 && supportThinking === void 0) {
     return void 0;
@@ -42647,7 +43026,7 @@ function readActivityDiscount(entry, nowSec = Math.floor(Date.now() / 1e3)) {
   const current = dataRecord.current ?? dataRecord.Current;
   if (typeof current !== "object" || current === null) return void 0;
   const currentRecord = current;
-  const type = (readStringField3(currentRecord, "discount_type") || readStringField3(currentRecord, "discountType")).trim().toLowerCase();
+  const type = (readStringField4(currentRecord, "discount_type") || readStringField4(currentRecord, "discountType")).trim().toLowerCase();
   if (type.length === 0 || type === "none") return void 0;
   const before = readNumberField3(currentRecord, "before_consumption_rate") ?? readNumberField3(currentRecord, "beforeConsumptionRate");
   const after = readNumberField3(currentRecord, "consumption_rate") ?? readNumberField3(currentRecord, "consumptionRate");
@@ -42675,15 +43054,15 @@ function parseJsonObject(raw) {
   }
 }
 function parseTraeConfigEntry(entry, channel) {
-  const id = readStringField3(entry, "config_name") || readStringField3(entry, "ConfigName");
+  const id = readStringField4(entry, "config_name") || readStringField4(entry, "ConfigName");
   if (id.length === 0) return void 0;
   const display = entry.display_config ?? entry.DisplayConfig;
   const displayRecord = typeof display === "object" && display !== null ? display : void 0;
-  const name2 = displayRecord !== void 0 ? readStringField3(displayRecord, "display_name") || id : id;
+  const name2 = displayRecord !== void 0 ? readStringField4(displayRecord, "display_name") || id : id;
   const isCustomModel = displayRecord === void 0 ? void 0 : readBooleanField(displayRecord, "is_custom_model") ?? readBooleanField(displayRecord, "IsCustomModel");
   const isHidden = readBooleanField(entry, "is_invisible_to_user") ?? readBooleanField(entry, "IsInvisibleToUser");
   const isEnabled = readBooleanField(entry, "config_switch") ?? readBooleanField(entry, "ConfigSwitch");
-  const usage = readStringField3(entry, "usage") || readStringField3(entry, "Usage");
+  const usage = readStringField4(entry, "usage") || readStringField4(entry, "Usage");
   const contextWindow = readContextWindowField(entry);
   const maxOutputTokens = readDetailMaxTokens(entry);
   const maxMode = displayRecord === void 0 ? void 0 : readBooleanField(displayRecord, "max_mode") ?? readBooleanField(displayRecord, "MaxMode");
@@ -42726,7 +43105,7 @@ function parseTraeBatchModelList(body, channelPriority = TRAE_CHANNELS) {
   for (const group of groups) {
     if (typeof group !== "object" || group === null) continue;
     const g = group;
-    const channel = readStringField3(g, "function") || readStringField3(g, "Function");
+    const channel = readStringField4(g, "function") || readStringField4(g, "Function");
     if (channel.length === 0 || rankOf(channel) < 0) continue;
     const list = g.config_info_list ?? g.ConfigInfoList;
     if (!Array.isArray(list)) continue;
@@ -42786,7 +43165,7 @@ function clampTraeMaxTokens(value, limit = resolveTraeMaxCompletionTokens()) {
   if (limit <= 0) return value;
   return Math.min(value, limit);
 }
-function readStringField3(source, key) {
+function readStringField4(source, key) {
   const value = source[key];
   if (typeof value === "string") return value;
   if (typeof value === "number" && Number.isFinite(value)) return String(value);
@@ -66228,6 +66607,7 @@ function registerChannelPackEndpoints(ctx, pool, lobsterai, qoder, qoderCn, trae
             default:
               throw new Error(`Unknown provider: ${entry.provider}`);
           }
+          modelAdapters?.[entry.provider]?.invalidateCatalog?.();
           return { ok: true, value: { success: true } };
         } catch (error) {
           return {
@@ -66282,6 +66662,7 @@ function registerChannelPackEndpoints(ctx, pool, lobsterai, qoder, qoderCn, trae
           }
           if (!isUsableZcodeCredential(parsed)) return { ok: true, value: { done: false } };
         }
+        modelAdapters?.[entry.provider]?.invalidateCatalog?.();
         return { ok: true, value: { done: true, success: true } };
       }
       /**
@@ -67378,7 +67759,13 @@ function registerChannelPackEndpoints(ctx, pool, lobsterai, qoder, qoderCn, trae
           }
         }
         const value = {
-          ...isQoderFamily(req.provider) ? { catalog: qoderCatalogInfo(requireQoderFamily(req.provider).product) } : {},
+          // 目录来源：适配器能自述就用它的（Qoder 族区分 remote / static-snapshot），
+          // 否则按家族回退到快照说明。
+          ...(() => {
+            const info = catalogSource?.catalogInfo?.();
+            if (info !== void 0) return { catalog: info };
+            return isQoderFamily(req.provider) ? { catalog: qoderCatalogInfo(requireQoderFamily(req.provider).product) } : {};
+          })(),
           models: catalog.map((model) => ({
             id: model.id,
             name: model.name,
@@ -67393,6 +67780,47 @@ function registerChannelPackEndpoints(ctx, pool, lobsterai, qoder, qoderCn, trae
           }))
         };
         return { ok: true, value };
+      }
+      // 重新探测**实时**模型目录（当前由 Qoder 族支持：WASM 签名 + `/api/v2/model/list`）。
+      //
+      // ⚠️ 不能因为它「看起来像只读操作」就无条件返回 ok：未接上探测的上游
+      // （旧宿主、无账号、provider 不支持）必须如实 `bad-request`，否则界面会
+      // 显示「刷新成功」而目录一点没变 —— 比不提供按钮更难排查。
+      case "model.refresh": {
+        const req = payload;
+        const provider = typeof req.provider === "string" ? req.provider : "";
+        if (provider.length === 0) {
+          return { ok: false, error: { code: "bad-request", message: "provider \u5FC5\u586B" } };
+        }
+        const source = modelAdapters?.[provider];
+        if (source?.refreshRemoteModels === void 0 || source.refreshSupported?.() === false) {
+          return { ok: false, error: { code: "bad-request", message: `provider ${provider} \u4E0D\u652F\u6301\u5B9E\u65F6\u76EE\u5F55\u5237\u65B0` } };
+        }
+        let refreshed = false;
+        try {
+          refreshed = await source.refreshRemoteModels();
+        } catch (error) {
+          const reason = error instanceof Error ? error.message : String(error);
+          return { ok: false, error: { code: "bad-request", message: `\u5237\u65B0\u6A21\u578B\u76EE\u5F55\u5931\u8D25\uFF1A${reason}` } };
+        }
+        broadcastCatalogChanged(ctx);
+        ctx.logger.info(`[channel-pack] ${provider} \u5B9E\u65F6\u76EE\u5F55\u5237\u65B0${refreshed ? "\u6210\u529F" : "\u672A\u83B7\u5F97\u6570\u636E\uFF08\u7EE7\u7EED\u4F7F\u7528\u5FEB\u7167\uFF09"}`);
+        const catalog = source.catalogInfo?.();
+        return {
+          ok: true,
+          value: {
+            provider,
+            refreshed,
+            ...catalog === void 0 ? {} : { catalog },
+            models: (source.listAllModels() ?? []).map((model) => ({
+              id: model.id,
+              name: model.name,
+              disabled: pool.listDisabledModels(provider)[model.id] === true,
+              dead: deadModelIdsFor(provider).has(model.id),
+              ...model.isFree === void 0 ? {} : { isFree: model.isFree }
+            }))
+          }
+        };
       }
       // 打开/关闭某个模型。写入后**不重建适配器**：适配器的 listModels 每次
       // 都直接读账号池的黑名单，因此下一次调用即返回新目录。
@@ -73377,10 +73805,45 @@ function apply(ctx, config = {}) {
     product: LOBSTERAI
   });
   const qoder = new QoderAuth(ctx);
+  const qoderCatalogCandidates = async (provider) => {
+    const out = [];
+    try {
+      const entries = pool.listAccountsByProvider(provider);
+      const ordered = [...entries.filter((entry) => entry.enabled), ...entries.filter((entry) => !entry.enabled)];
+      for (const entry of ordered) {
+        const resolved = await ctx.credentials.resolve(credentialRef16(entry.credentialRef));
+        if (!resolved) continue;
+        try {
+          const parsed = JSON.parse(resolved.value);
+          if (parsed !== null && typeof parsed === "object") out.push(parsed);
+        } catch {
+        }
+      }
+    } catch {
+      return out;
+    }
+    return out;
+  };
+  const qoderCatalogFallbackCredential = async (product) => {
+    const resolved = await ctx.credentials.resolve(credentialRef16(product.defaultCredentialRef));
+    if (!resolved) return void 0;
+    try {
+      return JSON.parse(resolved.value);
+    } catch {
+      return void 0;
+    }
+  };
   const activeQoderAccountId = /* @__PURE__ */ new Map();
   const qoderAdapter = registerQoderLlm(ctx, {
     fetchImpl: network.fetch,
     credentialRef: credentialRef16(QODER.defaultCredentialRef),
+    // 实时模型目录（WASM 签名 `GET /api/v2/model/list`）：探测成功即显示
+    // 当下的名称/倍率/档位；失败/未登录时适配器自动回落编译期快照。
+    fetchRemoteModels: async () => fetchQoderRemoteModels(
+      QODER,
+      () => qoderCatalogFallbackCredential(QODER),
+      { fetchImpl: network.fetch, candidates: await qoderCatalogCandidates(QODER.id) }
+    ),
     resolveCredential: async (modelId) => {
       const available2 = await pool.getAvailableAccount(QODER.id, modelId ?? "");
       if (available2) {
@@ -73430,6 +73893,12 @@ function apply(ctx, config = {}) {
   const qoderCnAdapter = registerQoderLlm(ctx, {
     fetchImpl: network.fetch,
     credentialRef: credentialRef16(QODER_CN.defaultCredentialRef),
+    // 同国际版：CN 走 `gateway.qoder.com.cn` 的同一 `/algo` 路径。
+    fetchRemoteModels: async () => fetchQoderRemoteModels(
+      QODER_CN,
+      () => qoderCatalogFallbackCredential(QODER_CN),
+      { fetchImpl: network.fetch, candidates: await qoderCatalogCandidates(QODER_CN.id) }
+    ),
     resolveCredential: async (modelId) => {
       const available2 = await pool.getAvailableAccount(QODER_CN.id, modelId ?? "");
       if (available2) {

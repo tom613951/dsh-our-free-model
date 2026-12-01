@@ -82,7 +82,7 @@ try {
     assert.equal(JSON.stringify(product.fallbackModels), before, 'full fallback metadata is preserved')
     const provenance = qoderCatalogInfo(product)
     assert.deepEqual(provenance, { source: 'static-snapshot', snapshotDate: product.catalogSnapshotDate,
-      pricing: 'reference-only', refreshSupported: false, refreshUnavailableReason: 'missing-authorized-catalog-contract' })
+      pricing: 'reference-only', refreshSupported: true })
     provenance.snapshotDate = 'not-persisted'
     assert.equal(qoderCatalogInfo(product).snapshotDate, product.catalogSnapshotDate)
   }
@@ -92,6 +92,85 @@ try {
     'missing prices remain unknown rather than zero/free')
   assert.equal(adapters.get('qoder').listAllModels().some(row => row.id === 'smodel'), true)
   assert.equal(adapters.get('qodercn').listAllModels().some(row => row.id === 'smodel'), false, 'regional catalogs remain separate')
+
+  // ── Work Package A: live `/algo/api/v2/model/list` parsing + live adapter ──
+  const { parseQoderModelCatalogResponse } = await import('../vendor/channel-pack/src/qoder-product.ts')
+  const payload = { data: {
+    chat: [
+      { key: 'qfmodel', display_name: 'Qwen3.8-Flash', enable: false, price_factor: 0, original_price_factor: 0.1,
+        is_free: true, is_vl: true, is_reasoning: true, max_input_tokens: 180_000,
+        context_config: { tiers: [{ token_count: 200_000 }, { token_count: 1_000_000 }] },
+        thinking_config: { enabled: { efforts: { xhigh: {}, low: {}, medium: { is_default: true } } }, disabled: {} } },
+      { key: 'dmodel', display_name: 'DeepSeek', price_factor: 0.5,
+        promotion: { active: false, discount_factor: 0.4 }, thinking_config: { disabled: null } },
+      { display_name: 'NoKey' },
+    ],
+    app: [
+      { key: 'jmodel', display_name: 'Qwen4-Max', price_factor: 1,
+        promotion: { active: true, discount_factor: 0.4, before_promotion_price_factor: 0.5,
+          window_start: '22:00', window_end: '08:00', badge: { zh: '错峰 4 折' } } },
+      { key: 'qfmodel', display_name: 'Duplicate' },
+      { key: 'gmodel_latest' },
+    ],
+    assistant: [
+      { key: 'gmodel_latest', display_name: 'GLM-5.4', is_free: true },
+      { key: 'appmodel', display_name: 'App' },
+    ],
+  } }
+  const parsed = parseQoderModelCatalogResponse(payload)
+  assert.deepEqual(parsed.map(model => model.id), ['qfmodel', 'dmodel', 'jmodel', 'gmodel_latest', 'appmodel'],
+    'quota-exhausted (enable:false) chat entries are preserved, app/assistant only add unique keyed models')
+  const flash = parsed[0]
+  assert.equal(flash.contextWindow, 1_000_000, 'max context_config tier wins over max_input_tokens')
+  assert.equal(flash.isFree, true)
+  assert.equal(flash.priceFactor, 0)
+  assert.equal(flash.originalPriceFactor, 0.1)
+  assert.equal(flash.supportsImage, true)
+  assert.equal(flash.supportsThinking, true)
+  assert.deepEqual(flash.efforts, ['xhigh', 'low', 'medium'])
+  assert.equal(flash.defaultEffort, 'medium')
+  assert.equal(flash.supportsDisable, true)
+  assert.equal(parsed[1].supportsDisable, undefined, 'disabled:null means thinking cannot be turned off')
+  assert.equal(parsed[1].promotion, undefined, 'inactive promotions are dropped')
+  assert.equal(parsed[2].promotion.badgeZh, '错峰 4 折')
+  assert.deepEqual(parseQoderModelCatalogResponse(undefined), [])
+  assert.deepEqual(parseQoderModelCatalogResponse({ data: {} }), [])
+  assert.deepEqual(qoderCatalogInfo(QODER, { fetchedAt: 42 }), { source: 'remote', fetchedAt: 42,
+    pricing: 'live', refreshSupported: true })
+
+  const liveModels = [
+    { id: 'live_free', name: 'Live-Free', contextWindow: 1_000_000, supportsImage: true, supportsThinking: true,
+      isFree: true, priceFactor: 0, efforts: ['low', 'high'], defaultEffort: 'high', supportsDisable: true },
+    { id: 'jmodel', name: 'Qwen4-Max', contextWindow: 400_000, priceFactor: 0.2,
+      promotion: { active: true, badgeZh: '错峰 4 折' } },
+  ]
+  let livePulls = 0
+  const liveAdapter = new QoderAdapter({
+    product: QODER, accountPool: pool, credentialRef: 'UNUSED_FIXTURE',
+    resolveCredential: async () => undefined, refresh: async () => {},
+    fetchRemoteModels: async () => { livePulls++; return liveModels },
+  })
+  assert.equal(liveAdapter.refreshSupported(), true)
+  assert.deepEqual(liveAdapter.catalogInfo().source, 'static-snapshot', 'no probe yet → fallback snapshot')
+  const liveListed = await liveAdapter.listModels('qoder')
+  const liveFree = liveListed.find(row => row.id === 'live_free')
+  assert.equal(liveFree.name, 'Live-Free · 免费 x0', 'live names carry real free pricing, no snapshot label')
+  assert.doesNotMatch(liveFree.name, /快照/)
+  assert.equal(liveFree.isFree, true)
+  assert.equal(liveListed.find(row => row.id === 'jmodel').name, 'Qwen4-Max · x0.2（错峰 4 折）')
+  assert.deepEqual(liveAdapter.catalogInfo(), { source: 'remote', fetchedAt: liveAdapter.catalogInfo().fetchedAt,
+    pricing: 'live', refreshSupported: true })
+  assert.equal(livePulls, 1)
+  await liveAdapter.listModels('qoder')
+  assert.equal(livePulls, 1, 'TTL cache reuses the probe result')
+  const liveResolved = await liveAdapter.resolveModel('qoder', 'jmodel')
+  assert.equal(liveResolved.context.contextWindow, 400_000, 'newly discovered models resolve live metadata')
+  assert.equal(liveResolved.name, 'Qwen4-Max · x0.2（错峰 4 折）')
+  assert.deepEqual(liveAdapter.listAllModels().map(row => row.id), ['live_free', 'jmodel'])
+  assert.equal(await liveAdapter.refreshRemoteModels(), true)
+  assert.equal(livePulls, 2, 'explicit refresh re-probes')
+  liveAdapter.invalidateCatalog()
+  assert.equal(liveAdapter.catalogInfo().source, 'static-snapshot', 'invalidate drops back to the snapshot')
 
   const routes = []
   const auth = { claimDailyQuota: async () => { claims++; throw new Error('listing must not claim') } }
@@ -123,6 +202,32 @@ try {
     assert.equal((await call('model.refresh', { provider: product.id })).ok, false, 'unsupported refresh cannot report success')
   }
   assert.equal((await call('model.list', { provider: 'lobsterai' })).value.catalog, undefined)
+
+  // Separate RPC instance wired with liveAdapter under real provider id ('qoder') so isSupportedProvider allows it
+  const liveRoutes = []
+  const liveCtx = {
+    ...ctx,
+    llm: { listModels: async provider => provider === 'qoder' ? liveAdapter.listModels(provider) : [] },
+    connection: { fetch: { register: routeItem => liveRoutes.push(routeItem) } },
+  }
+  registerChannelPackRpc(liveCtx, pool, auth, auth, auth, auth, auth, auth, auth, auth, auth, auth,
+    { qoder: liveAdapter }, { disableOpencode: true })
+  const liveRoute = liveRoutes.find(item => item.path === '/api/channel-pack')
+  assert.ok(liveRoute)
+  const callLive = async (method, payload) => {
+    const response = await liveRoute.fetch(new Request('http://localhost/api/channel-pack', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ type: 'client-request', rpcId: 'fixture-live', method: 'channel-pack', payload: { method, payload } }),
+    }))
+    return (await response.json()).result
+  }
+  const liveRefresh = await callLive('model.refresh', { provider: 'qoder' })
+  assert.equal(liveRefresh.ok, true, 'model.refresh is supported once real probing is wired')
+  assert.equal(liveRefresh.value.refreshed, true)
+  assert.equal(liveRefresh.value.catalog.source, 'remote')
+  assert.ok(liveRefresh.value.models.some(model => model.id === 'jmodel'))
+  assert.equal((await callLive('model.list', { provider: 'qoder' })).value.catalog.source, 'remote',
+    'model.list reports live provenance after a probe')
   assert.deepEqual({ fetches, credentialReads, claims }, { fetches: 0, credentialReads: 0, claims: 0 })
   console.log('ok Qoder source/RPC: dated snapshots, no current-free promises or projected promos, metadata and regional/hidden models preserved, zero network/identity/claims')
 
@@ -183,22 +288,35 @@ async function verifyUi() {
   for (const [provider, date] of [['qoder', '2026-09-21'], ['qodercn', '2026-09-27']]) {
     for (const locale of ['zh', 'en']) {
       const app = mount(provider, locale)
-      assert.ok(app.text().includes(date), 'collection date is visible even with an older backend')
-      assert.ok(app.text().includes(locale === 'zh' ? '不代表当前价格或实际扣费' : 'not current prices or actual charges'))
+      assert.ok(!app.text().includes(date), 'no collection date is claimed before the catalog reports its provenance')
       app.button(locale === 'zh' ? '模型' : 'Models').props.onClick()
-      app.release({ models: [{ id: 'qfmodel', name: 'Qwen3.8-Flash · 免费', isFree: true }] })
+      app.release({ catalog: { source: 'static-snapshot', snapshotDate: date }, models: [{ id: 'qfmodel', name: 'Qwen3.8-Flash · 免费', isFree: true }] })
       await settle()
-      assert.ok(app.text().includes(locale === 'zh' ? '远端目录刷新暂不可用' : 'Remote catalog refresh is unavailable'))
+      assert.ok(app.text().includes(date), 'the static fallback reports the date it was collected')
+      assert.ok(app.text().includes(locale === 'zh' ? '不代表当前价格或实际扣费' : 'not current prices or actual charges'))
       assert.ok(app.text().includes(locale === 'zh' ? '快照参考：Qwen3.8-Flash' : 'Snapshot reference: Qwen3.8-Flash'))
-      assert.ok(!app.text().includes('"ofm_tagpill free"'), 'old backend free metadata cannot become a current-free badge')
+      assert.ok(!app.text().includes('"ofm_tagpill free"'), 'a snapshot free flag cannot become a current-free badge')
+      assert.ok(app.text().includes(locale === 'zh' ? '刷新模型' : 'Refresh models'), 'the snapshot offers a live re-probe')
+      assert.ok(!app.text().includes(locale === 'zh' ? '远端目录刷新暂不可用' : 'Remote catalog refresh is unavailable'), 'refresh is supported, so the stale claim is gone')
       assert.deepEqual(app.calls.map(call => call.method), ['model.list'])
     }
+  }
+  for (const locale of ['zh', 'en']) {
+    const live = mount('qoder', locale)
+    live.button(locale === 'zh' ? '模型' : 'Models').props.onClick()
+    live.release({ catalog: { source: 'remote', fetchedAt: Date.now() }, models: [{ id: 'live', name: 'Qwen4-Max · 免费 x0', isFree: true }] })
+    await settle()
+    assert.ok(live.text().includes(locale === 'zh' ? '模型来源：实时目录探测' : 'Model source: live remote probe'), 'a live probe is labelled as a live probe')
+    assert.ok(!live.text().includes(locale === 'zh' ? '快照参考：' : 'Snapshot reference:'), 'live models keep their real names, no snapshot prefix')
+    assert.ok(!live.text().includes('static-snapshot'), 'a live probe never renders the snapshot notice')
+    assert.ok(live.text().includes('"ofm_tagpill free"'), 'a real live free quota renders as the current-free badge')
+    assert.ok(live.text().includes(locale === 'zh' ? '刷新模型' : 'Refresh models'), 'the live catalog can be re-probed')
   }
   const app = mount('qoder')
   app.button('模型').props.onClick()
   const pending = app.release
   app.props.channel = { id: 'qodercn', name: 'qodercn' }
-  assert.ok(app.text().includes('2026-09-27'))
+  assert.ok(!app.text().includes('2026-09-27'), 'a provider switch claims no date before its own catalog arrives')
   pending({ catalog: { source: 'static-snapshot', snapshotDate: '2026-09-21' }, models: [{ id: 'wrong-region', name: 'Stale' }] })
   await settle()
   assert.equal(app.cells[2], undefined, 'a previous provider request cannot overwrite the next provider catalog')
@@ -216,5 +334,5 @@ async function verifyUi() {
   assert.equal(transport.cells[2][0].id, 'current', 'a replaced host transport cannot overwrite the active catalog')
   const other = mount('lobsterai')
   assert.ok(!other.text().includes('static-snapshot'), 'unrelated channels retain their current presentation')
-  console.log('ok Qoder shared UI: zh/en snapshot/date/actual-charge notices, old-backend fallback, no live-free badge, provider/transport races rejected')
+  console.log('ok Qoder shared UI: zh/en live vs snapshot provenance, snapshot date only from a reported catalog, live free-quota badge, model.refresh affordance, provider/transport races rejected')
 }

@@ -1,12 +1,10 @@
-import { Coffee, Activity, BarChart3, BookOpen, Boxes, Cable, ChevronRight, Globe, Handshake, Image, LayoutDashboard, LogOut, MessageSquareWarning, Moon, Network, Palette, PanelsTopLeft, Puzzle, Route, RotateCw, Settings2, ShieldCheck, Sparkles, Sun, Terminal, Monitor, LibraryBig, Wrench, Waves } from 'lucide-react'
+import { Activity, BarChart3, BookOpen, Boxes, Cable, ChevronRight, Globe, Handshake, Image, LayoutDashboard, LogOut, MessageSquareWarning, Moon, Network, Palette, PanelsTopLeft, Puzzle, Route, RotateCw, Settings2, ShieldCheck, Sparkles, Sun, Terminal, Monitor, LibraryBig, Wrench } from 'lucide-react'
 import { useEffect, useState, useRef } from 'react'
 import type { ComponentType } from 'react'
 import { flushSync } from 'react-dom'
 import brandMark from '../../../../icon.svg?inline'
 import { t, getLocale as locale, switchLocale } from '../i18n.mjs'
 import { Badge, Button } from './ui'
-import { useMotionSetting } from '../motion/hooks'
-import { useMotionField } from '../motion/field'
 import type { Host, Page, PluginPage, Summary } from '../types'
 import { hasDesktopBridge } from '../desktop-update'
 
@@ -43,10 +41,7 @@ const CORE_NAVIGATION: NavGroup[] = [
     { id: 'plugins', name: t('nav.plugins'), icon: Puzzle },
     { id: 'settings', name: t('nav.settings'), icon: Settings2 },
     { id: 'updates', name: t('nav.updates'), icon: RotateCw },
-  ] },
-  { label: t('nav.groupSponsor'), items: [
     ...FEEDBACK_NAV,
-    { id: 'sponsor', name: t('nav.sponsor'), icon: Coffee },
   ] },
 ]
 
@@ -141,17 +136,6 @@ export function LangToggle() {
   </Button>
 }
 
-/**
- * 动效开关。写 `data-motion` 到 <html>，motion.css 里的闸门立刻生效；
- * 偏好存 localStorage['ofm-motion']，与 theme.mjs 的主题键同一命名空间。
- */
-function MotionToggle() {
-  const [on, setOn] = useMotionSetting()
-  return <Button variant="ghost" aria-label={on ? t('motion.disable') : t('motion.enable')} title={on ? t('motion.on') : t('motion.off')}
-    onClick={() => setOn(!on)}>
-    <Waves size={15} style={{ opacity: on ? 1 : .4 }} />
-  </Button>
-}
 
 export const pageNames: Record<string, string> = Object.fromEntries(CORE_NAVIGATION.flatMap(group => group.items.map(item => [item.id, item.name])))
 
@@ -160,9 +144,6 @@ export function pageLabel(page: Page, pluginPages: PluginPage[] = []): string {
 }
 
 export function Sidebar({ page, summary, host, onDisclaimer, pluginPages = [] }: { page: Page; summary?: Summary; host: Host; onDisclaimer(): void; pluginPages?: PluginPage[] }) {
-  // 装饰层挂到 document.body（见 motion/field.tsx 里的理由：外壳的
-  // backdrop-filter 与 overflow 会成为 fixed 后代的裁剪容器）。
-  useMotionField()
   // 窄屏侧边栏是横向滚动条带：切页后把当前项滚进视野（居中）。
   // 用 rect 差值而不是 offsetLeft —— 后者相对最近的定位祖先，
   // 在条带布局下会算错。scrollTo 只作用于这个容器，不会顶走页面。
@@ -201,7 +182,7 @@ export function Sidebar({ page, summary, host, onDisclaimer, pluginPages = [] }:
     </div>
     <nav className="console-nav" aria-label={t('nav.management')} ref={navRef}>{groups.map(group => <div className="nav-group" key={group.label}>
       <span className="nav-group-label">{group.label}</span>
-      {group.items.filter(item => item.id !== 'updates' || hasDesktopBridge()).map(item => <button key={item.id} id={item.id === 'sponsor' ? 'ofm-sponsor-menu-desktop' : undefined} className={`console-nav-item ${item.id === 'sponsor' ? 'ofm-sponsor-nav' : ''} ${page === item.id ? 'selected' : ''}`}
+      {group.items.filter(item => item.id !== 'updates' || hasDesktopBridge()).map(item => <button key={item.id} className={`console-nav-item ${page === item.id ? 'selected' : ''}`}
         aria-current={page === item.id ? 'page' : undefined} onClick={() => host.navigate(item.id)}>
         <span className="console-nav-indicator" aria-hidden="true" />
         <item.icon size={16} strokeWidth={1.7} /><span>{item.name}</span>
@@ -210,7 +191,7 @@ export function Sidebar({ page, summary, host, onDisclaimer, pluginPages = [] }:
     </div>)}</nav>
     <div className="sidebar-support"><ShieldCheck size={15} /><div><strong>{t('nav.localStorage')}</strong><p>{t('nav.localNote')}</p></div></div>
     <div className="console-sidebar-footer"><div title={t('nav.serviceOnline')}><span className="status-dot" /><span className="console-sidebar-state">{t('nav.serviceOnline')}</span><small>v{summary?.version ?? '—'}</small></div>
-      <MotionToggle /><ThemeToggle /><LangToggle /><Button variant="ghost" aria-label={t('nav.logout')} title={t('nav.logout')} onClick={() => { void host.logout().catch(host.error) }}><LogOut size={15} /></Button></div>
+      <ThemeToggle /><LangToggle /><Button variant="ghost" aria-label={t('nav.logout')} title={t('nav.logout')} onClick={() => { void host.logout().catch(host.error) }}><LogOut size={15} /></Button></div>
     <button type="button" className="sidebar-disclaimer" onClick={onDisclaimer}>{t('nav.disclaimer')}</button>
   </>
 }

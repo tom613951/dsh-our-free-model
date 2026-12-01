@@ -69,7 +69,7 @@ const BIG_DIFF = [
   '',
 ].join('\n')
 
-const TABS = ['free', 'eac', 'channels', 'aggregate', 'workspace', 'extensions', 'saver', 'routing', 'ledger', 'logs', 'gateway', 'upgrade', 'picks']
+const TABS = ['free', 'eac', 'channels', 'aggregate', 'workspace', 'extensions', 'saver', 'routing', 'ledger', 'logs', 'gateway', 'upgrade']
 
 // ── module resolution ────────────────────────────────────────────────────────
 /**
@@ -910,7 +910,6 @@ await shoot({
     { tab: 'saver', file: 'saver-dark.png' },
     { tab: 'routing', file: 'routing-dark.png' },
     { tab: 'extensions', file: 'extensions-dark.png' },
-    { tab: 'picks', file: 'picks-dark.png' },
   ],
 })
 
@@ -922,7 +921,6 @@ await shoot({
     { tab: 'aggregate', file: 'en-aggregate-narrow.png' },
     { tab: 'saver', file: 'en-saver-narrow.png' },
     { tab: 'routing', file: 'en-routing-narrow.png' },
-    { tab: 'picks', file: 'en-picks-narrow.png' },
   ],
 })
 

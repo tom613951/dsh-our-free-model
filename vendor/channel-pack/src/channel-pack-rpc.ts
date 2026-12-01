@@ -838,6 +838,18 @@ export function registerChannelPackRpc(
  */
 export interface ModelCatalogSource {
   listAllModels(): readonly { id: string; name: string; isFree?: boolean }[]
+  /**
+   * 本次运行的目录来源元信息（Qoder 族播报：`remote` / `static-snapshot`）。
+   *
+   * ⚠️ **同步**：RPC 层不该为「来源说明」额外发一次远端请求。
+   */
+  catalogInfo?: () => NonNullable<RpcModelListResponse['catalog']>
+  /** 重新探测实时目录；返回是否拿到非空目录（Qoder 族）。 */
+  refreshRemoteModels?: () => Promise<boolean>
+  /** 是否接上了实时目录探测（未接上时 `model.refresh` 必须如实拒绝）。 */
+  refreshSupported?: () => boolean
+  /** 清空实时目录缓存（账号续期/重新登录后调用）。 */
+  invalidateCatalog?: () => void
 }
 
 /**
@@ -2034,6 +2046,9 @@ function registerChannelPackEndpoints(
             default:
               throw new Error(`Unknown provider: ${entry.provider}`)
           }
+          // 续期可能换了账号/token → 实时模型目录必须重探（Qoder 族）。
+          // 不清会让界面继续展示**旧账号**的额度/免费状态。
+          modelAdapters?.[entry.provider]?.invalidateCatalog?.()
           return { ok: true, value: { success: true } }
         } catch (error) {
           /**
@@ -2134,6 +2149,8 @@ function registerChannelPackEndpoints(
           }
           if (!isUsableZcodeCredential(parsed)) return { ok: true, value: { done: false } }
         }
+        // 新账号登录成功 → 它的实时目录可能比之前任何一次都完整，缓存作废。
+        modelAdapters?.[entry.provider]?.invalidateCatalog?.()
         return { ok: true, value: { done: true, success: true } }
       }
 
@@ -3479,9 +3496,15 @@ function registerChannelPackEndpoints(
           }
         }
         const value: RpcModelListResponse = {
-          ...isQoderFamily(req.provider)
-            ? { catalog: qoderCatalogInfo(requireQoderFamily(req.provider).product) }
-            : {},
+          // 目录来源：适配器能自述就用它的（Qoder 族区分 remote / static-snapshot），
+          // 否则按家族回退到快照说明。
+          ...(() => {
+            const info = catalogSource?.catalogInfo?.()
+            if (info !== undefined) return { catalog: info }
+            return isQoderFamily(req.provider)
+              ? { catalog: qoderCatalogInfo(requireQoderFamily(req.provider).product) }
+              : {}
+          })(),
           models: catalog.map((model) => ({
             id: model.id,
             name: model.name,
@@ -3496,6 +3519,49 @@ function registerChannelPackEndpoints(
           })),
         }
         return { ok: true, value }
+      }
+
+      // 重新探测**实时**模型目录（当前由 Qoder 族支持：WASM 签名 + `/api/v2/model/list`）。
+      //
+      // ⚠️ 不能因为它「看起来像只读操作」就无条件返回 ok：未接上探测的上游
+      // （旧宿主、无账号、provider 不支持）必须如实 `bad-request`，否则界面会
+      // 显示「刷新成功」而目录一点没变 —— 比不提供按钮更难排查。
+      case 'model.refresh': {
+        const req = payload as { provider?: unknown }
+        const provider = typeof req.provider === 'string' ? req.provider : ''
+        if (provider.length === 0) {
+          return { ok: false, error: { code: 'bad-request', message: 'provider 必填' } }
+        }
+        const source = modelAdapters?.[provider]
+        if (source?.refreshRemoteModels === undefined || source.refreshSupported?.() === false) {
+          return { ok: false, error: { code: 'bad-request', message: `provider ${provider} 不支持实时目录刷新` } }
+        }
+        let refreshed = false
+        try {
+          refreshed = await source.refreshRemoteModels()
+        } catch (error) {
+          const reason = error instanceof Error ? error.message : String(error)
+          return { ok: false, error: { code: 'bad-request', message: `刷新模型目录失败：${reason}` } }
+        }
+        // 目录变了 → 通知宿主重读（成因同 `model.setDisabled` 的广播）。
+        broadcastCatalogChanged(ctx)
+        ctx.logger.info(`[channel-pack] ${provider} 实时目录刷新${refreshed ? '成功' : '未获得数据（继续使用快照）'}`)
+        const catalog = source.catalogInfo?.()
+        return {
+          ok: true,
+          value: {
+            provider,
+            refreshed,
+            ...catalog === undefined ? {} : { catalog },
+            models: (source.listAllModels() ?? []).map((model) => ({
+              id: model.id,
+              name: model.name,
+              disabled: pool.listDisabledModels(provider)[model.id] === true,
+              dead: deadModelIdsFor(provider).has(model.id),
+              ...model.isFree === undefined ? {} : { isFree: model.isFree },
+            })),
+          },
+        }
       }
 
       // 打开/关闭某个模型。写入后**不重建适配器**：适配器的 listModels 每次

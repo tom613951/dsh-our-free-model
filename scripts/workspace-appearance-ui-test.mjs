@@ -111,7 +111,7 @@ try {
       assert.equal(await page.locator('.ofm_engineoverlay').count(), 0, 'narrow layout must remain in the unified workspace')
       await page.locator('#ofm-tab-workspace').focus()
       await page.keyboard.press('End')
-      assert.equal(await page.locator('#ofm-tab-picks').getAttribute('aria-selected'), 'true')
+      assert.equal(await page.locator('#ofm-tab-upgrade').getAttribute('aria-selected'), 'true')
       await page.locator('#ofm-tab-workspace').click()
       await page.locator('#ofm-workspace-tab-tools').click()
       await frame.locator('#nav').waitFor()

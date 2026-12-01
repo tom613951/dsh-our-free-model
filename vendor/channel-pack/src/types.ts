@@ -813,15 +813,35 @@ export interface RpcModelListEntry {
 /** RPC: 列出某 provider 的模型响应 */
 export interface RpcModelListResponse {
   models: RpcModelListEntry[]
-  /** 来源日期不是页面刷新日期；重读静态表不能称作远端目录刷新成功。 */
-  catalog?: {
-    source: 'static-snapshot'
-    snapshotDate: string
-    pricing: 'reference-only'
-    refreshSupported: false
-    refreshUnavailableReason: 'missing-authorized-catalog-contract'
-  }
+  /**
+   * 目录来源（仅 Qoder 族播报）。
+   *
+   * - `remote`：**本次运行**从 `/algo/api/v2/model/list` 实测拿到的实时目录
+   *   （名称、倍率、思考档位、上下文档位都是当下的真值）；
+   * - `static-snapshot`：编译期兜底快照（离线/未登录/探测失败时），
+   *   价格只能按「采集日期的参考值」展示，**不能**当作当前价或当前免费承诺。
+   *
+   * 两者都 `refreshSupported: true` —— 探测能力已接通，界面可以给「刷新模型」。
+   */
+  catalog?: RpcModelCatalogInfo
 }
+
+/** 模型目录来源元信息（见 `RpcModelListResponse.catalog`）。 */
+export type RpcModelCatalogInfo =
+  | {
+      source: 'remote'
+      /** 本次远端目录的采集时刻（毫秒时间戳）。 */
+      fetchedAt: number
+      pricing: 'live'
+      refreshSupported: true
+    }
+  | {
+      source: 'static-snapshot'
+      /** 快照采集日期（不是页面刷新日期）。 */
+      snapshotDate: string
+      pricing: 'reference-only'
+      refreshSupported: true
+    }
 
 /** RPC: 打开/关闭某个模型请求 */
 export interface RpcModelSetDisabledRequest {

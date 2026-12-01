@@ -28,10 +28,11 @@ import { LlmAdapter, LlmError, ReasoningEffortId } from '@deepseek-ai/dsh-llm'
 import type { GenerateOptions, LlmModelInfo, LlmProviderInfo, LlmResolvedModelInfo, StreamChunk } from '@deepseek-ai/dsh-llm'
 import { randomUUID } from 'node:crypto'
 import { AccountPool, providerCatalogVisible } from './account-pool.js'
+import { RemoteCatalogGate } from './remote-catalog-gate.js'
 import { isQoderExpired, type QoderCredential } from './qoder.js'
 import { QoderEncryptedInfer, type QoderInferMessage, type QoderInferRequest, type QoderInferTool, type QoderInferToolCall } from './qoder-wasm.js'
 import { unwrapQoderEnvelopeStream } from './qoder-envelope.js'
-import { QODER, type QoderFallbackModel, type QoderModelPromotion, type QoderProduct } from './qoder-product.js'
+import { QODER, qoderCatalogInfo, type QoderFallbackModel, type QoderModelPromotion, type QoderProduct } from './qoder-product.js'
 import { reasoningRankOf } from './reasoning-ladder.js'
 import { projectRequestImage, type ImageRequestTarget } from './image-budget.js'
 import {
@@ -512,6 +513,20 @@ export interface QoderAdapterOptions {
   /** 注入时钟，仅用于让超时/排队边界测试不必真实等待。 */
   now?: () => number
   /**
+   * 拉取**实时**模型目录（`/algo/api/v2/model/list`）。
+   *
+   * 由 `src/index.ts` 接到 `fetchQoderRemoteModels`（WASM 签名 + 账号池候选 +
+   * 多 host 回退）。**未提供时完全回退到编译期快照**（离线/测试/旧宿主）。
+   */
+  fetchRemoteModels?: () => Promise<readonly QoderFallbackModel[]>
+  /**
+   * 实时目录缓存时长（毫秒），默认 {@link QODER_REMOTE_CATALOG_TTL_MS}。
+   *
+   * ⚠️ 必须有 TTL 而不是「一次成功永久缓存」：Qoder 的目录会随新模型上线、
+   * 促销窗口与额度状态变化，永久缓存会让菜单长期停在旧价格上。
+   */
+  remoteCatalogTtlMs?: number
+  /**
    * 注入的休眠实现（**测试用**）。
    *
    * 排队重试要真等（最长 10s × 180 次），单测不能真睡 —— 注入后即可断言
@@ -520,12 +535,26 @@ export interface QoderAdapterOptions {
   sleep?: (ms: number, signal?: AbortSignal) => Promise<void>
 }
 
+/** 实时目录缓存时长（毫秒）：5 分钟。 */
+export const QODER_REMOTE_CATALOG_TTL_MS = 5 * 60_000
+
 /** Qoder 模型适配器。使用 Bearer access_token 鉴权，仅支持 SSE。 */
 export class QoderAdapter extends LlmAdapter {
   private readonly product: QoderProduct
   private readonly fetchImpl: typeof fetch
   /** 产品级兜底模型索引（`product.fallbackModels` 的 id → 条目）。 */
   private readonly fallbackIndex: ReadonlyMap<string, QoderFallbackModel>
+  /** 实时目录（探测成功前保持 undefined，界面回落快照）。 */
+  private remoteModels: readonly QoderFallbackModel[] | undefined
+  /** 实时目录索引（`resolveModel` / `stream` / 模态判定共用）。 */
+  private remoteIndex: ReadonlyMap<string, QoderFallbackModel> | undefined
+  /** 实时目录的采集时刻（毫秒）；同时是「是否 live」的判据。 */
+  private remoteFetchedAt: number | undefined
+  /**
+   * 目录加载闸门：并发去重 + 失败/空结果冷却。
+   * 依据见 `src/remote-catalog-gate.ts`（首屏「加载模型巨长」的实测归因）。
+   */
+  private readonly catalogGate = new RemoteCatalogGate()
 
   constructor(private readonly options: QoderAdapterOptions) {
     super()
@@ -533,6 +562,61 @@ export class QoderAdapter extends LlmAdapter {
     this.fetchImpl = options.fetchImpl ?? fetch
     this.fallbackIndex = new Map(
       (this.product.fallbackModels ?? []).map((model) => [model.id, model]),
+    )
+  }
+
+  /** 本适配器是否接上了实时目录探测（`model.refresh` 用它判断能否承诺刷新）。 */
+  refreshSupported(): boolean {
+    return this.options.fetchRemoteModels !== undefined
+  }
+
+  /** 清空实时目录缓存（账号续期/登录后必须调用：目录可能与旧账号绑定）。 */
+  invalidateCatalog(): void {
+    this.remoteModels = undefined
+    this.remoteIndex = undefined
+    this.remoteFetchedAt = undefined
+    this.catalogGate.reset()
+  }
+
+  /**
+   * 强制重新探测实时目录（`model.refresh` 与登录/续期后使用）。
+   *
+   * @returns 是否真的拿到了非空实时目录。
+   */
+  async refreshRemoteModels(): Promise<boolean> {
+    this.invalidateCatalog()
+    await this.ensureRemoteModels()
+    return this.remoteModels !== undefined
+  }
+
+  /**
+   * 懒加载实时目录：TTL 内直接用缓存，过期才重探。
+   *
+   * 闸门挡两件事（见 `remote-catalog-gate.ts`）：`listModels` / `resolveModel` /
+   * `stream` 会被 DSH **并发**调用（一次拉取 × 每个模型），以及失败后的冷却。
+   */
+  private async ensureRemoteModels(): Promise<void> {
+    const fetchRemote = this.options.fetchRemoteModels
+    if (fetchRemote === undefined) return
+    const ttl = this.options.remoteCatalogTtlMs ?? QODER_REMOTE_CATALOG_TTL_MS
+    if (this.remoteModels !== undefined
+      && this.remoteFetchedAt !== undefined
+      && this.now() - this.remoteFetchedAt < ttl) return
+    await this.catalogGate.run(async () => {
+      const models = await fetchRemote()
+      if (models.length === 0) return false
+      this.remoteModels = models
+      this.remoteIndex = new Map(models.map((model) => [model.id, model]))
+      this.remoteFetchedAt = this.now()
+      return true
+    })
+  }
+
+  /** 本次运行的目录来源元信息（`model.list` 播报给界面）。 */
+  catalogInfo() {
+    return qoderCatalogInfo(
+      this.product,
+      this.remoteFetchedAt === undefined ? undefined : { fetchedAt: this.remoteFetchedAt },
     )
   }
 
@@ -585,26 +669,36 @@ export class QoderAdapter extends LlmAdapter {
    * ⚠️ 兜底表是本地估计值，不是远端权威数据 —— 见 `qoder-product.ts` 的说明。
    */
   private inputModalitiesFor(model: string): readonly ('text' | 'image')[] {
-    return this.fallbackIndex.get(model)?.supportsImage === true ? ['text', 'image'] : ['text']
+    // 实时目录优先（`is_vl` 是权威值），未探测到时用兜底快照。
+    return (this.remoteIndex ?? this.fallbackIndex).get(model)?.supportsImage === true ? ['text', 'image'] : ['text']
   }
 
-  /**
-   * 模型目录。
-   *
-   * **不发任何网络请求**：Qoder 的模型列表端点需要 WASM 签名
-   * （`qoder_auth_wasm`），本插件不实现，故恒用产品兜底表。
-   * 见设计文档 §2.6 与 `qoder-product.ts` 的 `fallbackModels` 说明。
-   */
+  /** 本适配器当前生效的模型目录（实时优先，未探测时回落快照）。 */
+  private get currentModels(): readonly QoderFallbackModel[] {
+    return this.remoteModels ?? this.product.fallbackModels
+  }
+
+  /** 当前目录是否是**实时**探测结果（决定展示名格式与价格口径）。 */
+  private get liveCatalog(): boolean {
+    return this.remoteModels !== undefined
+  }
+
   /**
    * 完整模型目录（**不应用用户黑名单**），含最终展示名（倍率/免费标记）。
    *
    * 设置页必须渲染被关闭的模型（否则用户无法重新打开），而 `listModels` 会按
    * 黑名单过滤掉它们 —— RPC 层只能凭裸 id 补回，展示名与倍率随之丢失
    * （用户报障：「关闭的就没有显示倍率」）。详见 `model.list` 端点的注释。
+   *
+   * ⚠️ **同步**（RPC 层按同步接口调用）：实时目录由 `listModels()` 的
+   * `ensureRemoteModels()` 预热；未预热时这里如实返回快照目录。
    */
   listAllModels(): readonly { id: string; name: string }[] {
-    return this.product.fallbackModels.map((model) => ({
-      id: model.id, name: qoderDisplayName(model, this.product.catalogSnapshotDate),
+    const live = this.liveCatalog
+    return this.currentModels.map((model) => ({
+      id: model.id,
+      name: qoderDisplayName(model, this.product.catalogSnapshotDate, live),
+      ...model.isFree === undefined ? {} : { isFree: model.isFree },
     }))
   }
 
@@ -614,9 +708,12 @@ export class QoderAdapter extends LlmAdapter {
     // ⚠️ 必须返回 `[]` 而**不能抛错**（抛错会被归入 catalog 的 `failures`，
     // 界面上反而多出一条 provider 报错）。
     if (!await providerCatalogVisible(this.options.accountPool, this.product.id)) return []
+    // 先预热实时目录（失败/空结果会被闸门冷却，界面继续用快照）。
+    await this.ensureRemoteModels()
     // 用户在 Channel Pack 关闭的模型（黑名单制：不在表里即默认打开）。
     const disabled = this.options.accountPool?.disabledModelsFor(this.product.id)
-    const source = this.product.fallbackModels
+    const live = this.liveCatalog
+    const source = this.currentModels
     const listed = disabled === undefined || disabled.size === 0
       ? source
       : source.filter((model) => !disabled.has(model.id))
@@ -625,9 +722,10 @@ export class QoderAdapter extends LlmAdapter {
       id: model.id,
       // 倍率拼进 `name`（**不是** `description`）：composer 的模型切换菜单
       // 只渲染 name，description 仅用于 /model 弹窗。见 qoderDisplayName。
-      name: qoderDisplayName(model, this.product.catalogSnapshotDate),
+      name: qoderDisplayName(model, this.product.catalogSnapshotDate, live),
       description: this.catalogDescription(),
       inputModalities: this.inputModalitiesFor(model.id),
+      ...model.isFree === undefined ? {} : { isFree: model.isFree },
     }))
   }
 
@@ -641,11 +739,12 @@ export class QoderAdapter extends LlmAdapter {
    * 我们应该按照他的设置给出可设置的档位选择」）。
    */
   async resolveModel(provider: string, model: string, _signal?: AbortSignal): Promise<LlmResolvedModelInfo> {
-    const entry = this.fallbackIndex.get(model)
+    const entry = (this.remoteIndex ?? this.fallbackIndex).get(model)
+    const live = this.liveCatalog
     const resolved: LlmResolvedModelInfo = {
       provider,
       id: model,
-      name: entry === undefined ? model : qoderDisplayName(entry, this.product.catalogSnapshotDate),
+      name: entry === undefined ? model : qoderDisplayName(entry, this.product.catalogSnapshotDate, live),
       description: this.catalogDescription(),
       inputModalities: this.inputModalitiesFor(model),
     }
@@ -675,9 +774,13 @@ export class QoderAdapter extends LlmAdapter {
   }
 
   private catalogDescription(): string {
+    if (this.liveCatalog) {
+      return 'Qoder 实时模型目录（本次会话从 /api/v2/model/list 探测）。'
+        + '模型、倍率与免费状态均为当前值；目录会按缓存周期自动刷新。'
+    }
     return `Qoder 静态目录快照（${this.product.catalogSnapshotDate}）。`
       + '模型、倍率及免费状态可能已过期，仅供参考，不代表当前价格或实际扣费。'
-      + '当前不支持远端目录刷新；刷新账号、余额或签到不会更新模型快照。'
+      + '登录账号后自动探测实时目录，也可在模型面板手动刷新。'
   }
 
   async prepareCall(
@@ -778,7 +881,7 @@ export class QoderAdapter extends LlmAdapter {
     // （用户报障「qwen3.8-flash 执行任务出现任务调用 xml 泄露任务终止」）。
     const tools = buildQoderTools(options.tools)
 
-    const fallback = this.fallbackIndex.get(options.model)
+    const fallback = (this.remoteIndex ?? this.fallbackIndex).get(options.model)
 
     /** 用给定凭据构造一次加密请求（首次与 401 重试共用，避免两处漂移）。 */
     const buildRequest = async (c: QoderCredential): Promise<QoderInferRequest> => {
@@ -1348,8 +1451,20 @@ export function promotionActiveNow(promotion: QoderModelPromotion, now: Date): b
  * 历史促销窗口不能证明今天仍有同样的活动。只显示采集时的原始倍率，
  * 不再按当前时钟推算“当前价”，也不把历史 x0 宣称为当前免费。
  */
-export function qoderDisplayName(model: QoderFallbackModel, snapshotDate?: string): string {
+export function qoderDisplayName(
+  model: QoderFallbackModel,
+  snapshotDate?: string,
+  live?: boolean,
+): string {
   const price = model.priceFactor
+  if (live === true) {
+    // 实时目录：价格就是**当下**生效值，故可以如实说「免费 x0」。
+    const promo = model.promotion?.badgeZh
+    const priceLabel = price === 0
+      ? ' · 免费 x0'
+      : price === undefined ? '' : ` · x${price}`
+    return `${model.name}${priceLabel}${promo === undefined || promo.length === 0 ? '' : `（${promo}）`}`
+  }
   const reference = snapshotDate === undefined ? '仅参考' : `${snapshotDate}，仅参考`
   return `${model.name} · 快照${price === undefined ? '' : ` x${price}`}（${reference}）`
 }

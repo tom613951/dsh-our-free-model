@@ -4,7 +4,7 @@ import fs from 'node:fs'
 import vm from 'node:vm'
 
 const source = fs.readFileSync(new URL('../client.js', import.meta.url), 'utf8')
-  .replace('exports.__test = {', 'exports.__test = { SettingsPage, ModelCard, Roster, Tank, useCountUp,')
+  .replace('exports.__test = {', 'exports.__test = { SettingsPage, ModelCard, Roster, Tank,')
 const tick = () => new Promise(resolve => setImmediate(resolve))
 let checks = 0
 async function check(name, run) { await run(); checks++; console.log('  ok  ' + name) }
@@ -157,38 +157,10 @@ await check('a failed benchmark releases its busy state, keeps the error and ref
 })
 
 const shellProps = app => ({ t: app.t, data: { catalog: [], settings: {} }, counts: {}, summary: {}, stats: {} })
-const effectsSwitch = (tree, app) => flatten(tree).find(node => node?.props?.label === app.t('effects.enabled'))
-// The workspace panel is addressed by its own class, not by being the last
-// child: the shell also renders a footer after it.
-const workspace = tree => tree.children.find(node => node?.props?.className === 'ofm_workspace')
-await check('visual effects default off, toggle immediately, survive remount and do not change model settings', () => {
-  const storage = new Map([['ofm.tab', 'free']]), app = boot({ storage }), props = shellProps(app)
-  let tree = app.draw(app.api.Shell, props)
-  assert.equal(tree.props['data-ofm-effects'], 'off')
-  assert.equal(flatten(tree).filter(node => node?.props?.className === 'ofm_aurora').length, 0)
-  const freePage = workspace(tree).children[0]
-  effectsSwitch(tree, app).props.onChange(); tree = app.draw(app.api.Shell, props)
-  assert.equal(tree.props['data-ofm-effects'], 'on')
-  assert.equal(flatten(tree).filter(node => node?.props?.className === 'ofm_aurora').length, 0, 'workspace uses a plain background in either effects mode')
-  assert.equal(workspace(tree).children[0].type, freePage.type)
-  assert.equal(workspace(tree).children[0].props.data, props.data)
-  assert.equal(storage.get('ofm.visualEffects'), 'on')
-  // The disclaimer read belongs to the shell's own mount, not to this switch.
-  assert.equal(app.calls.filter(call => call.endpoint !== '/disclaimer').length, 0, 'a visual switch must not call the backend')
-  app.dispose()
-  const reopened = boot({ storage }), nextProps = shellProps(reopened)
-  tree = reopened.draw(reopened.api.Shell, nextProps)
-  assert.equal(tree.props['data-ofm-effects'], 'on')
-  effectsSwitch(tree, reopened).props.onChange(); tree = reopened.draw(reopened.api.Shell, nextProps)
-  assert.equal(tree.props['data-ofm-effects'], 'off'); assert.equal(storage.get('ofm.visualEffects'), 'off')
-  reopened.dispose()
-})
 await check('a blocked preference store still allows toggling; hidden pages pause and visibility listeners clean up', () => {
   const app = boot({ failStorage: true }), props = shellProps(app)
   let tree = app.draw(app.api.Shell, props)
   assert.equal(tree.props['data-ofm-active'], 'true')
-  effectsSwitch(tree, app).props.onChange(); tree = app.draw(app.api.Shell, props)
-  assert.equal(tree.props['data-ofm-effects'], 'on')
   app.document.hidden = true; app.document.dispatchEvent({ type: 'visibilitychange' })
   tree = app.draw(app.api.Shell, props); assert.equal(tree.props['data-ofm-active'], 'false')
   app.document.hidden = false; app.document.dispatchEvent({ type: 'visibilitychange' })
@@ -205,12 +177,6 @@ await check('aquarium retains its bounded level, accessibility and animated cont
   }
   assert.equal(app.api.Tank({ pct: null }), null); app.dispose()
 })
-await check('disabled decorative number motion schedules no animation frame', () => {
-  const app = boot()
-  assert.equal(app.draw(() => app.api.useCountUp(234, false)), 234)
-  assert.equal(app.frames.size, 0); app.dispose()
-})
-
 await check('empty or offscreen aquariums pause, filled visible aquariums resume, and observers disconnect', () => {
   const app = boot({ observeVisibility: true })
   let tree = app.draw(app.api.Tank, { pct: 60 })

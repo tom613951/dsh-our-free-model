@@ -13,7 +13,7 @@
  *   （字符串经 `_$d = base64 → XOR("tqrRVttEZQ4G")` 编码）
  */
 
-import type { RpcModelListResponse } from './types.js'
+import type { RpcModelCatalogInfo } from './types.js'
 
 /** 兜底模型目录中的一个条目（字段口径见下方 `QODER_FALLBACK_MODELS` 的注释）。 */
 export interface QoderFallbackModel {
@@ -186,6 +186,17 @@ export interface QoderProduct {
    */
   encryptedInferBase: string
   /**
+   * 备选加密端点 host（按序回退）。
+   *
+   * `/algo` 网关在国际版有多个入口（`api2` / `api1` / `api3`），单个 host
+   * 偶发不可达（实测国际版本机曾恒定 `NGHTTP2_INTERNAL_ERROR`）。探测实时
+   * 模型目录时按 `[encryptedInferBase, ...inferHostFallbacks]` 顺序尝试，
+   * 任一 host 拿到非空目录即采用。
+   *
+   * ⚠️ **不要**把公开端点 host（`api2-v2`）放进来：它不认目录 key，且路径不同。
+   */
+  inferHostFallbacks?: readonly string[]
+  /**
    * OAuth client id —— **prod 环境用的那一个**（源码 `J_a` 解码值）。
    *
    * ⚠️ 两个 client id 的对应关系**容易读反**，这里记录正确语义：
@@ -282,15 +293,249 @@ export interface QoderProduct {
   catalogSnapshotDate: string
 }
 
-/** 缓存解密能力不构成远端目录请求/签名契约；当前仅有本地采集快照。 */
-export function qoderCatalogInfo(product: QoderProduct): NonNullable<RpcModelListResponse['catalog']> {
+/**
+ * 目录的来源元信息。
+ *
+ * - 传 `liveState`（= 本次运行真的拿到了远端目录）→ `remote` / `pricing: 'live'`；
+ * - 否则 → 编译期快照 `static-snapshot` / `reference-only`。
+ *
+ * ⚠️ 两种情况都 `refreshSupported: true`：探测能力已经接通（WASM
+ * `qodercontext_prepareRequest` + `/algo/api/v2/model/list`），界面可以给
+ * 「刷新模型」按钮；`static-snapshot` 只表示**这次**没拿到实时数据。
+ */
+export function qoderCatalogInfo(
+  product: QoderProduct,
+  liveState?: { fetchedAt: number },
+): RpcModelCatalogInfo {
+  if (liveState !== undefined && Number.isFinite(liveState.fetchedAt)) {
+    return { source: 'remote', fetchedAt: liveState.fetchedAt, pricing: 'live', refreshSupported: true }
+  }
   return {
     source: 'static-snapshot',
     snapshotDate: product.catalogSnapshotDate,
     pricing: 'reference-only',
-    refreshSupported: false,
-    refreshUnavailableReason: 'missing-authorized-catalog-contract',
+    refreshSupported: true,
   }
+}
+
+/**
+ * 实时目录探测要尝试的 host 列表（去重、保序）。
+ *
+ * `encryptedInferBase` 恒排第一（CN 只有它，国际版优先 `api2`）。
+ */
+export function qoderModelListHosts(product: QoderProduct): string[] {
+  const hosts: string[] = []
+  for (const host of [product.encryptedInferBase, ...(product.inferHostFallbacks ?? [])]) {
+    const trimmed = host.trim().replace(/\/+$/, '')
+    if (trimmed.length > 0 && !hosts.includes(trimmed)) hosts.push(trimmed)
+  }
+  return hosts
+}
+
+/** 实时模型目录端点路径（WASM 自动补 `/algo` 前缀）。 */
+export const QODER_MODEL_LIST_PATH = '/api/v2/model/list'
+
+/** 读对象字段（容忍非对象）。 */
+function asRecord(value: unknown): Record<string, unknown> | undefined {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : undefined
+}
+
+/** 读若干候选字符串字段里的第一个非空值。 */
+function readStringField(source: Record<string, unknown>, keys: readonly string[]): string | undefined {
+  for (const key of keys) {
+    const value = source[key]
+    if (typeof value === 'string' && value.trim().length > 0) return value.trim()
+  }
+  return undefined
+}
+
+/** 读有限数字（兼容数字与数字字符串）。 */
+function readFiniteNumber(value: unknown): number | undefined {
+  if (typeof value === 'number' && Number.isFinite(value)) return value
+  if (typeof value === 'string' && value.trim().length > 0) {
+    const parsed = Number(value)
+    if (Number.isFinite(parsed)) return parsed
+  }
+  return undefined
+}
+
+/**
+ * 递归收集 `context_config` 里的所有档位 token 数。
+ *
+ * 目录里它是 `{ tiers: [{ token_count, is_default }, …] }`（国际版）或
+ * 直接数组（CN 部分条目），故按「任意层级的 `token_count`」收，两种形态通吃。
+ */
+function collectTierTokenCounts(value: unknown, out: number[]): void {
+  if (Array.isArray(value)) {
+    for (const item of value) collectTierTokenCounts(item, out)
+    return
+  }
+  const record = asRecord(value)
+  if (record === undefined) return
+  for (const [key, item] of Object.entries(record)) {
+    if (key === 'token_count' || key === 'tokenCount') {
+      const parsed = readFiniteNumber(item)
+      if (parsed !== undefined && parsed > 0) out.push(parsed)
+      continue
+    }
+    if (typeof item === 'object' && item !== null) collectTierTokenCounts(item, out)
+  }
+}
+
+/** 解析目录 `promotion`（错峰折扣）；非 `active` 时**不**保留。 */
+function parseQoderPromotion(value: unknown): QoderModelPromotion | undefined {
+  const promotion = asRecord(value)
+  if (promotion === undefined || promotion.active !== true) return undefined
+  const parsed: QoderModelPromotion = { active: true }
+  const discount = readFiniteNumber(promotion.discount_factor)
+  if (discount !== undefined) parsed.discountFactor = discount
+  const before = readFiniteNumber(promotion.before_promotion_price_factor)
+  if (before !== undefined) parsed.beforePromotionPriceFactor = before
+  const start = readStringField(promotion, ['window_start'])
+  if (start !== undefined) parsed.windowStart = start
+  const end = readStringField(promotion, ['window_end'])
+  if (end !== undefined) parsed.windowEnd = end
+  const badge = asRecord(promotion.badge)?.zh
+  if (typeof badge === 'string' && badge.length > 0) parsed.badgeZh = badge
+  return parsed
+}
+
+/**
+ * 解析目录 `thinking_config`（思考档位）。
+ *
+ * 三条口径与兜底表注释一致：
+ * 1. `efforts` = `thinking_config.enabled.efforts` 的**键**（原序）；
+ * 2. `defaultEffort` = 该对象里 `is_default: true` 的键（也兼容
+ *    `enabled.is_default` 这种直接给字符串的形态）；
+ * 3. `supportsDisable` = `thinking_config.disabled` 是**非 null 对象**。
+ *
+ * ⚠️ 不要手动塞 `none`：它由 `supportsDisable` 表达，适配器会追加。
+ */
+function parseQoderThinking(value: unknown): {
+  efforts?: string[]
+  defaultEffort?: string
+  supportsDisable?: boolean
+} {
+  const config = asRecord(value)
+  if (config === undefined) return {}
+  const enabled = asRecord(config.enabled)
+  const parsed: { efforts?: string[]; defaultEffort?: string; supportsDisable?: boolean } = {}
+  const effortsRecord = asRecord(enabled?.efforts)
+  if (effortsRecord !== undefined) {
+    const keys = Object.keys(effortsRecord)
+    if (keys.length > 0) parsed.efforts = keys
+    for (const key of keys) {
+      if (asRecord(effortsRecord[key])?.is_default === true) {
+        parsed.defaultEffort = key
+        break
+      }
+    }
+  }
+  if (parsed.defaultEffort === undefined && typeof enabled?.is_default === 'string' && enabled.is_default.length > 0) {
+    parsed.defaultEffort = enabled.is_default
+  }
+  if (parsed.efforts !== undefined && parsed.defaultEffort !== undefined
+    && !parsed.efforts.includes(parsed.defaultEffort)) {
+    // 默认档不在可选档位内会让 DSH 发一个不存在的档位（`UNSUPPORTED_REASONING_EFFORT`）。
+    delete parsed.defaultEffort
+  }
+  if (asRecord(config.disabled) !== undefined) parsed.supportsDisable = true
+  return parsed
+}
+
+/**
+ * 解析单个目录条目。
+ *
+ * `id` 取 `key`（CN 目录的标识字段也叫 `key`；国际版兼容 `model_key` / `id`）。
+ * 名称取 `display_name`，缺失时回退 key（只用于 `chat` 列表；`app`/`assistant`
+ * 的额外条目不接受这种回退，见 {@link parseQoderModelCatalogResponse}）。
+ */
+function parseQoderCatalogEntry(raw: unknown): QoderFallbackModel | undefined {
+  const entry = asRecord(raw)
+  if (entry === undefined) return undefined
+  const id = readStringField(entry, ['key', 'model_key', 'id'])
+  if (id === undefined) return undefined
+  const name = readStringField(entry, ['display_name', 'displayName', 'name']) ?? id
+
+  const tierCounts: number[] = []
+  collectTierTokenCounts(entry.context_config, tierCounts)
+  // ⚠️ **档位表的最大档**优先于 `max_input_tokens`：两者常自相矛盾，官方客户端
+  // 只认档位表（见本文件兜底表前的长注释）。
+  const contextWindow = tierCounts.length > 0
+    ? Math.max(...tierCounts)
+    : readFiniteNumber(entry.max_input_tokens) ?? 200_000
+
+  const priceFactor = readFiniteNumber(entry.price_factor)
+  const originalPriceFactor = readFiniteNumber(entry.original_price_factor)
+  const model: QoderFallbackModel = {
+    id,
+    name,
+    contextWindow,
+    supportsImage: entry.is_vl === true,
+    supportsThinking: entry.is_reasoning === true,
+  }
+  // ⚠️ `price_factor === 0` 是**免费**（合法值，不能当缺失）。
+  if (entry.is_free === true || priceFactor === 0) model.isFree = true
+  if (priceFactor !== undefined) model.priceFactor = priceFactor
+  if (originalPriceFactor !== undefined && originalPriceFactor !== priceFactor) {
+    model.originalPriceFactor = originalPriceFactor
+  }
+  const promotion = parseQoderPromotion(entry.promotion)
+  if (promotion !== undefined) model.promotion = promotion
+  const thinking = parseQoderThinking(entry.thinking_config)
+  if (thinking.efforts !== undefined) model.efforts = thinking.efforts
+  if (thinking.defaultEffort !== undefined) model.defaultEffort = thinking.defaultEffort
+  if (thinking.supportsDisable === true) model.supportsDisable = true
+  return model
+}
+
+/**
+ * 解析 `/algo/api/v2/model/list` 的响应。
+ *
+ * ## 口径（逐条实测，2026-12-01）
+ *
+ * - **`data.chat` 是主目录**：全部条目照单保留，**包括 `enable === false`**
+ *   的条目 —— 额度耗尽的账号仍然下发准确的名称、`price_factor`、档位与
+ *   `context_config`；丢掉它们会让「已登录却看不到模型」。
+ * - **`data.app` / `data.assistant`**：只补 `chat` 里没有的**对话模型**
+ *   （按 `key` 去重），且必须同时带 `key` + `display_name`，否则视为畸形条目
+ *   丢弃（它们里面混有非对话用途的条目）。
+ * - 格式不符时返回 `[]`（**不抛错**）：探测失败由调用方回落到兜底快照。
+ */
+export function parseQoderModelCatalogResponse(payload: unknown): QoderFallbackModel[] {
+  const root = asRecord(payload)
+  if (root === undefined) return []
+  const data = asRecord(root.data) ?? root
+  const models: QoderFallbackModel[] = []
+  const seen = new Set<string>()
+
+  const chat = Array.isArray(data.chat) ? data.chat : []
+  for (const raw of chat) {
+    const model = parseQoderCatalogEntry(raw)
+    if (model === undefined || seen.has(model.id)) continue
+    seen.add(model.id)
+    models.push(model)
+  }
+
+  for (const listName of ['app', 'assistant'] as const) {
+    const list = data[listName]
+    if (!Array.isArray(list)) continue
+    for (const raw of list) {
+      const entry = asRecord(raw)
+      if (entry === undefined) continue
+      const key = readStringField(entry, ['key', 'model_key', 'id'])
+      const displayName = readStringField(entry, ['display_name', 'displayName'])
+      if (key === undefined || displayName === undefined) continue
+      if (seen.has(key)) continue
+      const model = parseQoderCatalogEntry(entry)
+      if (model === undefined) continue
+      seen.add(model.id)
+      models.push(model)
+    }
+  }
+  return models
 }
 
 /**
@@ -437,6 +682,8 @@ export const QODER: QoderProduct = {
   openApiBase: 'https://openapi.qoder.sh',
   inferBase: 'https://api2-v2.qoder.sh',
   encryptedInferBase: 'https://api2.qoder.sh',
+  // `/algo` 网关的国际版备选入口（实测三者同协议同路径）。
+  inferHostFallbacks: ['https://api1.qoder.sh', 'https://api3.qoder.sh'],
   clientId: 'e883ade2-e6e3-4d6d-adf7-f92ceff5fdcb',
   testClientId: 'e93fe488-5778-4c35-a6fc-0f54ed7b3139',
   clientMetadata: {
@@ -602,6 +849,8 @@ export const QODER_CN: QoderProduct = {
   // E4 + E9：`algo` 网关在 CN 换域名，路径与协议同形
   // （零凭据 POST 的错误响应形态与国际版逐字节一致）。
   encryptedInferBase: 'https://gateway.qoder.com.cn',
+  // CN 只有这一个 `/algo` 网关（`openapi`/`inferBase` 都不承载它）。
+  inferHostFallbacks: [],
   // E2：取自 CN asar 的 `Vpe.authClientIds.prod`。
   // ⚠️ **与国际版完全不同** —— 国际版两个 id 在 CN asar 里命中 0 次。
   // 用错的症状是「授权页 302 正常、点击授权后报参数无效」，

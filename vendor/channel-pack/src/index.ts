@@ -45,12 +45,13 @@ import { buddyExpiringWindowDays } from './buddy-balance-rank.js'
 import { BuddyBalanceSelector, pickBuddyAccount } from './buddy-balance-selector.js'
 import type { BuddyCredential } from './types.js'
 import { LOBSTERAI } from './lobsterai-product.js'
-import { QODER, QODER_CN } from './qoder-product.js'
+import { QODER, QODER_CN, type QoderProduct } from './qoder-product.js'
 import { TRAE } from './trae-product.js'
 import { CLINE } from './cline-product.js'
 import { configureDeadModelStore, withDeadModelPruning } from './dead-model-store.js'
 import type { LobsteraiCredential } from './lobsterai.js'
 import type { QoderCredential } from './qoder.js'
+import { fetchQoderRemoteModels } from './qoder.js'
 import type { TraeCredential } from './trae.js'
 import type { ClineCredential } from './cline.js'
 import type { LoomyCredential } from './loomy.js'
@@ -589,6 +590,45 @@ export function apply(ctx: Context, config: { disableOpencode?: boolean; outlet?
   // 与其它 provider 一样不注册斜杠命令：入口在 Channel Pack 的 Qoder 面板。
   const qoder = new QoderAuth(ctx)
   /**
+   * 实时模型目录探测的候选账号（池内该 provider 的全部已解析凭据）。
+   *
+   * AccountPool 条目仅存 `credentialRef`，须经 `ctx.credentials.resolve` 解出真实
+   * 凭据 JSON；优先尝试启用且未过期的账号，读盘失败不阻断。
+   */
+  const qoderCatalogCandidates = async (provider: string): Promise<QoderCredential[]> => {
+    const out: QoderCredential[] = []
+    try {
+      const entries = pool.listAccountsByProvider(provider)
+      const ordered = [...entries.filter(entry => entry.enabled), ...entries.filter(entry => !entry.enabled)]
+      for (const entry of ordered) {
+        const resolved = await ctx.credentials.resolve(credentialRef(entry.credentialRef))
+        if (!resolved) continue
+        try {
+          const parsed = JSON.parse(resolved.value) as QoderCredential
+          if (parsed !== null && typeof parsed === 'object') out.push(parsed)
+        } catch {
+          // 跳过损坏凭据，继续尝试后续候选账号。
+        }
+      }
+    } catch {
+      return out
+    }
+    return out
+  }
+  /**
+   * 实时目录探测用的单凭据回退（**不**走 `pool.getAvailableAccount`）：
+   * 探测目录不需要选号，也不该因此写限流/账本状态。
+   */
+  const qoderCatalogFallbackCredential = async (product: QoderProduct): Promise<QoderCredential | undefined> => {
+    const resolved = await ctx.credentials.resolve(credentialRef(product.defaultCredentialRef))
+    if (!resolved) return undefined
+    try {
+      return JSON.parse(resolved.value) as QoderCredential
+    } catch {
+      return undefined
+    }
+  }
+  /**
    * 「本次实际使用的账号 id」跟踪表（provider id → 账号 id）。
    *
    * ## 为什么需要它
@@ -607,6 +647,13 @@ export function apply(ctx: Context, config: { disableOpencode?: boolean; outlet?
   const qoderAdapter = registerQoderLlm(ctx, {
     fetchImpl: network.fetch,
     credentialRef: credentialRef(QODER.defaultCredentialRef),
+    // 实时模型目录（WASM 签名 `GET /api/v2/model/list`）：探测成功即显示
+    // 当下的名称/倍率/档位；失败/未登录时适配器自动回落编译期快照。
+    fetchRemoteModels: async () => fetchQoderRemoteModels(
+      QODER,
+      () => qoderCatalogFallbackCredential(QODER),
+      { fetchImpl: network.fetch, candidates: await qoderCatalogCandidates(QODER.id) },
+    ),
     resolveCredential: async (modelId?: string) => {
       // 只从 Qoder 自己的账号池取账号，回退到自己的单凭据 ref，
       // 保证不会串用其它 provider 的凭据。
@@ -683,6 +730,12 @@ export function apply(ctx: Context, config: { disableOpencode?: boolean; outlet?
   const qoderCnAdapter = registerQoderLlm(ctx, {
     fetchImpl: network.fetch,
     credentialRef: credentialRef(QODER_CN.defaultCredentialRef),
+    // 同国际版：CN 走 `gateway.qoder.com.cn` 的同一 `/algo` 路径。
+    fetchRemoteModels: async () => fetchQoderRemoteModels(
+      QODER_CN,
+      () => qoderCatalogFallbackCredential(QODER_CN),
+      { fetchImpl: network.fetch, candidates: await qoderCatalogCandidates(QODER_CN.id) },
+    ),
     resolveCredential: async (modelId?: string) => {
       // 只取中国版自己账号池的账号，回退到 QODERCN_ACCESS_TOKEN。
       // ⚠️ provider 实参必须是 QODER_CN.id：写死 'qoder' 会让中国版
@@ -1853,7 +1906,7 @@ const zcodeAdapter = registerZcodeLlm(ctx, {
       return adapter
     }
   }
-  const modelAdapters: Record<string, { listAllModels(): readonly { id: string; name: string }[] }> = {
+  const modelAdapters: Record<string, import('./channel-pack-rpc.js').ModelCatalogSource> = {
     codearts: pruned(CODEARTS_PROVIDER, codearts),
     buddy: pruned('buddy', buddyAdapter),
     workbuddy: pruned('workbuddy', workbuddyAdapter),

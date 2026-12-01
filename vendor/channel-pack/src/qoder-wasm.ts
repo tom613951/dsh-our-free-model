@@ -63,8 +63,8 @@ declare const WebAssembly: {
   Module: new (bytes: Uint8Array) => WasmModule
 }
 
-/** 客户端版本与产品标识（与 `QODER` 产品配置保持一致）。 */
-const COSY_VERSION = '1.1.49'
+/** 客户端版本与产品标识（与官方 `@qoder-ai/qodercli` 1.1.102 对齐）。 */
+const COSY_VERSION = '1.1.102'
 
 /**
  * wasm-bindgen 生成的 import 对象名。WASM 里 embed 了这个模块路径，
@@ -95,11 +95,47 @@ export interface QoderClientMetadata {
   scene: string
 }
 
-/** `prepareInferRequest` 的产物。 */
+/** `prepareInferRequest` / `prepareRequest` 的产物。 */
 export interface QoderInferRequest {
   url: string
   headers: Record<string, string>
   body: string
+}
+
+/**
+ * `qodercontext_prepareRequest` 的入参（**任意**加密端点，不只推理）。
+ *
+ * ## 为什么需要它
+ *
+ * Qoder 的模型目录端点 `/api/v2/model/list` 同样要求 WASM 签名 ——
+ * 普通 `Authorization: Bearer <token>` 会被拒。客户端导出的
+ * `qodercontext_prepareRequest` 就是用来签这类**非推理**请求的。
+ *
+ * ## 实测签名（2026-12-01，本机 `qoder-auth-wasm.wasm`）
+ *
+ * ```
+ * qodercontext_prepareRequest(
+ *   stack, context,
+ *   host, hostLen, path, pathLen,
+ *   method, methodLen, authFlag, authFlagLen,
+ *   body, bodyLen, extraHeaders, extraHeadersLen,
+ * )
+ * ```
+ * - `host` 取产品配置的 `encryptedInferBase`（**不要**带尾斜杠）；
+ * - `path` 如 `'/api/v2/model/list'`（WASM 自动补 `/algo` 前缀）；
+ * - `authFlag` 传 `'auth'`（关闭鉴权时传空串）。
+ */
+export interface QoderSignedRequestOptions {
+  /** 端点路径（如 `'/api/v2/model/list'`；WASM 会补 `/algo` 前缀）。 */
+  path: string
+  /** HTTP 方法，默认 `'GET'`。 */
+  method?: string
+  /** 是否带鉴权标记，默认 `true`（传 `'auth'`）。 */
+  auth?: boolean
+  /** 请求体，默认空串。 */
+  body?: string
+  /** 额外请求头（序列化为 JSON），默认 `{}`。 */
+  extraHeaders?: Record<string, string>
 }
 
 /**
@@ -697,46 +733,107 @@ export class QoderEncryptedInfer {
       }),
     )
 
-    const readResultString = (invoke: (stack: number, ptr: number) => void): string => {
-      let out = ''
-      let outPtr = 0
-      let outLen = 0
-      const v = g.view()
-      const stack = g.exports.__wbindgen_add_to_stack_pointer!(-16)
-      try {
-        invoke(stack, result)
-        outPtr = v.getInt32(stack + 0, true)
-        outLen = v.getInt32(stack + 4, true)
-        out = outPtr ? g.readString(outPtr, outLen) : ''
-      } finally {
-        g.exports.__wbindgen_add_to_stack_pointer!(16)
-        // The url/body buffers are allocated by the wasm side and never freed
-        // by it — `callString` already frees its return value the same way, and
-        // leaving these leaked grew the heap once per inference request (#826).
-        //
-        // ⚠️ Inline `__wbindgen_export4` rather than a `g.freeString` helper:
-        // the helper was for **input** buffers, whose ownership sits in Rust, and
-        // freeing those traps (#895). A *returned* buffer is owned by JS here,
-        // exactly like `callString`'s finally block, so freeing is correct.
-        if (outPtr) g.exports.__wbindgen_export4!(outPtr, outLen, 1)
-      }
-      return out
-    }
-
     try {
-      const headerMap = g.takeObject(g.exports.requestresult_headers!(result))
-      const headers: Record<string, string> = {}
-      if (headerMap instanceof Map) {
-        for (const [k, v] of headerMap) headers[String(k)] = String(v)
-      }
-      return {
-        // ⚠️ 参数顺序：(栈指针, ptr) —— 与直觉相反
-        url: readResultString((stack, ptr) => g.exports.requestresult_url!(stack, ptr)),
-        headers,
-        body: readResultString((stack, ptr) => g.exports.requestresult_body!(stack, ptr)),
-      }
+      return this.extractRequestResult(result)
     } finally {
       g.exports.__wbg_requestresult_free!(result)
+    }
+  }
+
+  /**
+   * 构造**任意**加密请求（url / headers / body），用于非推理端点。
+   *
+   * 实测（2026-12-01）：`GET /api/v2/model/list`（`host = encryptedInferBase`、
+   * `path = '/api/v2/model/list'`、`method = 'GET'`、`authFlag = 'auth'`、
+   * `body = ''`、`extraHeaders = '{}'`）可拿到真实模型目录 JSON。
+   *
+   * ⚠️ 结果对象的提取与释放**与 `prepareInfer` 共用同一份实现**
+   * （{@link extractRequestResult} + `finally` 里的 `__wbg_requestresult_free`）——
+   * 两处各写一遍必然漂移，而漂移的形态是「一条路径泄漏 wasm 内存」。
+   */
+  prepareRequest(options: QoderSignedRequestOptions): QoderInferRequest {
+    const g = this.g
+    const method = options.method ?? 'GET'
+    // 鉴权标记：官方传字面量 `'auth'`，关闭时是空串（不是 `'none'`）。
+    const authFlag = options.auth === false ? '' : 'auth'
+    const body = options.body ?? ''
+    const extraHeaders = JSON.stringify(options.extraHeaders ?? {})
+
+    const result = g.withStrings(
+      [this.host, options.path, method, authFlag, body, extraHeaders],
+      ([host, path, verb, auth, payload, extra], [hostLen, pathLen, verbLen, authLen, payloadLen, extraLen]) =>
+        g.callPointer((stack) => {
+          g.exports.qodercontext_prepareRequest!(
+            stack, this.context,
+            host, hostLen,
+            path, pathLen,
+            verb, verbLen,
+            auth, authLen,
+            payload, payloadLen,
+            extra, extraLen,
+          )
+        }),
+    )
+
+    try {
+      return this.extractRequestResult(result)
+    } finally {
+      g.exports.__wbg_requestresult_free!(result)
+    }
+  }
+
+  /**
+   * 读 `RequestResult` 里的一个字符串字段（`requestresult_url` / `_body`）。
+   *
+   * ⚠️ 返回的缓冲区由 **JS** 负责释放（wasm 侧不回收），故在 `finally` 里
+   * 调 `__wbindgen_export4`；但**输入**缓冲区不能这样释放（Rust 接管所有权，
+   * 再释放会 double free，见 `withStrings` 的注释与 #895）。
+   */
+  private readResultString(result: number, invoke: (stack: number, ptr: number) => void): string {
+    const g = this.g
+    let out = ''
+    let outPtr = 0
+    let outLen = 0
+    const v = g.view()
+    const stack = g.exports.__wbindgen_add_to_stack_pointer!(-16)
+    try {
+      invoke(stack, result)
+      outPtr = v.getInt32(stack + 0, true)
+      outLen = v.getInt32(stack + 4, true)
+      out = outPtr ? g.readString(outPtr, outLen) : ''
+    } finally {
+      g.exports.__wbindgen_add_to_stack_pointer!(16)
+      // The url/body buffers are allocated by the wasm side and never freed
+      // by it — `callString` already frees its return value the same way, and
+      // leaving these leaked grew the heap once per inference request (#826).
+      //
+      // ⚠️ Inline `__wbindgen_export4` rather than a `g.freeString` helper:
+      // the helper was for **input** buffers, whose ownership sits in Rust, and
+      // freeing those traps (#895). A *returned* buffer is owned by JS here,
+      // exactly like `callString`'s finally block, so freeing is correct.
+      if (outPtr) g.exports.__wbindgen_export4!(outPtr, outLen, 1)
+    }
+    return out
+  }
+
+  /**
+   * 把 `RequestResult` 拆成 `{ url, headers, body }`。
+   *
+   * ⚠️ 调用方**必须**在 `finally` 里释放 `result`（`__wbg_requestresult_free`）——
+   * 本方法只读，不拥有它的生命周期。
+   */
+  private extractRequestResult(result: number): QoderInferRequest {
+    const g = this.g
+    const headerMap = g.takeObject(g.exports.requestresult_headers!(result))
+    const headers: Record<string, string> = {}
+    if (headerMap instanceof Map) {
+      for (const [k, v] of headerMap) headers[String(k)] = String(v)
+    }
+    return {
+      // ⚠️ 参数顺序：(栈指针, ptr) —— 与直觉相反
+      url: this.readResultString(result, (stack, ptr) => g.exports.requestresult_url!(stack, ptr)),
+      headers,
+      body: this.readResultString(result, (stack, ptr) => g.exports.requestresult_body!(stack, ptr)),
     }
   }
 

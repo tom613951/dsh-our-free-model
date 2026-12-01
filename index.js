@@ -49,7 +49,6 @@ import { unlockSealedLane } from './src/vault.js'
 import { DEFAULT_LEVEL, budgetLadder, hasDeclaredEffortMenu } from './src/effort.js'
 import { readPerf, readSeries, siteRootFor, modelAvailability } from './src/model-test.js'
 import { AnnouncementFeed, createFeedback } from './src/feed.js'
-import { createPickStats } from './src/picks.js'
 import { PluginUpdater, installationIsManaged } from './src/updater.js'
 import { selfReload, watchPackage, isReloading, canSafelyHotReload } from './src/reload.js'
 import { rejectionFor, isLoopbackHost, connectionAdmissionView } from './src/trust.js'
@@ -419,11 +418,7 @@ export function apply(ctx, config) {
   // The recommendation page's star counts. Not part of the feed: the feed is
   // the owner's channel to the user, this is a read of GitHub's public numbers,
   // and a failure here only ever costs the page its figures.
-  const picks = createPickStats({
-    cacheFile: path.join(dataDir, 'picks.json'),
-    log: message => logger.info?.(message),
-  })
-
+  
   // The feedback form's server half: device-flow sign-in against the project's
   // collector, and submission of one problem report or feature wish. It lives
   // beside the feed because both are "one remote endpoint, fail-soft, validated
@@ -2219,9 +2214,6 @@ export function createApiRoutes(deps) {
       if (method === 'GET' && routePath === '/announcements') {
         const view = deps.announcements.view()
         return send(200, { ...view, acked: [...ackedSet(deps)], notifyOs: deps.settings.get().notifyOs === true })
-      }
-      if (method === 'GET' && routePath === '/picks') {
-        return send(200, await deps.picks.view())
       }
       // ── 反馈与许愿 ──────────────────────────────────────────────────────────
       // The page talks to these five routes and nothing else. Two properties are
