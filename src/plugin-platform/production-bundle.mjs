@@ -65,8 +65,11 @@ function member(root, relative) {
 }
 function bytes(root, relative) {
   const target = member(root, relative), stat = fs.lstatSync(target)
-  need(stat.isFile() && stat.nlink === 1 && stat.size <= 4 * 1024 * 1024, 'NATIVE_BUNDLE_FILE_UNSAFE')
-  return fs.readFileSync(target)
+  // Package-manager stores such as pnpm hardlink shipped vendor bundles (nlink >= 2).
+  need(stat.isFile() && !stat.isSymbolicLink() && stat.size <= 4 * 1024 * 1024, 'NATIVE_BUNDLE_FILE_UNSAFE')
+  const content = fs.readFileSync(target)
+  need(content.length === stat.size, 'NATIVE_BUNDLE_FILE_UNSAFE')
+  return content
 }
 
 /** Consume the same F06 immutable bundle used by builtins; never build at boot. */

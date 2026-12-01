@@ -15,7 +15,9 @@ function read(base, relative) {
   let cursor = anchor
   for (const part of path.relative(anchor, file).split(path.sep).filter(Boolean)) { cursor = path.join(cursor, part); requireValue(!fs.lstatSync(cursor).isSymbolicLink(), 'ARTIFACT_VERIFIER_SYMLINK') }
   const stat = fs.lstatSync(file)
-  requireValue(stat.isFile() && stat.nlink === 1 && stat.size <= 4 * 1024 * 1024, 'ARTIFACT_VERIFIER_FILE_UNSAFE')
+  // Package-manager stores such as pnpm hardlink package assets (nlink >= 2).
+  // Reject symlinks and verify byte sizes plus SHA-256 digests against the lockfiles.
+  requireValue(stat.isFile() && !stat.isSymbolicLink() && stat.size <= 4 * 1024 * 1024, 'ARTIFACT_VERIFIER_FILE_UNSAFE')
   const bytes = fs.readFileSync(file)
   requireValue(bytes.length === stat.size, 'ARTIFACT_VERIFIER_FILE_CHANGED')
   return bytes

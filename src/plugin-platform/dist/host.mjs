@@ -15,7 +15,7 @@ import {
   validateNetwork,
   verifyArtifact,
   waitFor
-} from "./chunk-5MEGDD5J.mjs";
+} from "./chunk-7SDODYLW.mjs";
 import {
   bounded,
   canonical,
@@ -4624,7 +4624,7 @@ async function openCandidateHost({ directory, options, extensions, ready, hostVe
   try {
     providerState = await openProviderState({ directory: path7.join(directory, "native-provider-state") });
     if (options.installation) {
-      const { openCandidatePackages } = await import("./candidate-packages-TIZW6MMC.mjs");
+      const { openCandidatePackages } = await import("./candidate-packages-NRWAHBEM.mjs");
       packageServices = await openCandidatePackages({
         directory,
         runtime,
@@ -6469,8 +6469,10 @@ function member(root, relative) {
 }
 function bytes(root, relative) {
   const target = member(root, relative), stat2 = fs10.lstatSync(target);
-  need(stat2.isFile() && stat2.nlink === 1 && stat2.size <= 4 * 1024 * 1024, "NATIVE_BUNDLE_FILE_UNSAFE");
-  return fs10.readFileSync(target);
+  need(stat2.isFile() && !stat2.isSymbolicLink() && stat2.size <= 4 * 1024 * 1024, "NATIVE_BUNDLE_FILE_UNSAFE");
+  const content = fs10.readFileSync(target);
+  need(content.length === stat2.size, "NATIVE_BUNDLE_FILE_UNSAFE");
+  return content;
 }
 function readProductionBundle(root = defaultProductionBundleRoot()) {
   need(typeof root === "string" && path11.isAbsolute(root), "NATIVE_BUNDLE_ROOT_INVALID");

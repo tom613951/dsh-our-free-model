@@ -622,7 +622,7 @@ function read(base, relative) {
     requireValue(!fs3.lstatSync(cursor).isSymbolicLink(), "ARTIFACT_VERIFIER_SYMLINK");
   }
   const stat = fs3.lstatSync(file);
-  requireValue(stat.isFile() && stat.nlink === 1 && stat.size <= 4 * 1024 * 1024, "ARTIFACT_VERIFIER_FILE_UNSAFE");
+  requireValue(stat.isFile() && !stat.isSymbolicLink() && stat.size <= 4 * 1024 * 1024, "ARTIFACT_VERIFIER_FILE_UNSAFE");
   const bytes = fs3.readFileSync(file);
   requireValue(bytes.length === stat.size, "ARTIFACT_VERIFIER_FILE_CHANGED");
   return bytes;
