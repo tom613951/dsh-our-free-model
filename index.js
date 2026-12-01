@@ -1229,7 +1229,6 @@ export function apply(ctx, config) {
     onVisibilityChanged: emitTopology,
     pool: fetchPoolSnapshot,
     eacAuth,
-    picks,
     feedback,
     magpieEngine, optionalWorkbench,
     magpieModels,
