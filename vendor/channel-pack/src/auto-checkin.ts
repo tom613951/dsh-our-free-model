@@ -74,6 +74,24 @@ const SCHEMA = 'channel-pack/auto-checkin/v1'
  * 供面板上那行常驻的自动签到状态文字使用（用户 2026-10-02：「自动签到状态下，
  * 下方应该也显示文字状态，这样才能够知道各个渠道的签到状态」）。
  */
+/**
+ * 逐渠道的**紧凑汇总**（当日、可按渠道合并）。
+ *
+ * 存它而不是只存 `lastResult` 字符串，是为了让「同一天的部分重试」能**合并**出
+ * 全天的结果 —— 否则每次重试只覆盖本轮跑到的渠道，早先已成功的 `+900积分`
+ * 会在 `lastResult` 里被抹掉（真实缺陷）。字段与 `RpcCreditsClaimSummary` 对齐。
+ */
+export interface AutoCheckinChannelSummary {
+  claimed: number
+  totalCredit: number
+  totalByUnit: { token: number; credit: number }
+  alreadyClaimed: number
+  inactive: number
+  failed: number
+  nonRetryableFailed: number
+  coversToday: number
+}
+
 export interface AutoCheckinDoc {
   /**
    * 自动签到开关。**默认打开**（用户 2026-10-02 明确要求：「自动签到默认保持打开
@@ -91,6 +109,15 @@ export interface AutoCheckinDoc {
   channels: Array<{ provider: string; text: string }>
   /** Completed billing-day coverage by provider; partial rounds must not block other providers. */
   providerDates?: Record<string, string>
+  /**
+   * 当日逐渠道的紧凑汇总（key = provider）。**只在 provider 仍被 `providerDates`
+   * 记为今日已覆盖时保留**，跨天或缺失的会被 sanitize 清掉。
+   *
+   * 用途：`performRun` 用它把「今天已完成的渠道」与「本轮重跑的渠道」合并出
+   * 全天 `lastResult`，避免部分重试抹掉早先的成功积分。缺省（旧文档没有该字段）
+   * 时 `lastResult` 只反映本轮结果，行为向后兼容。
+   */
+  channelSummaries?: Record<string, AutoCheckinChannelSummary>
   /**
    * 用户点过「关闭」的那一轮（存的是那一刻的 `lastAt`）。
    *
@@ -138,6 +165,40 @@ function sanitizeProviderDates(raw: unknown): Record<string, string> | undefined
 }
 
 /**
+ * 归一化逐渠道汇总：只保留**仍被 `providerDates` 记为已覆盖**的渠道（跨天 / 已
+ * 不再覆盖的整条丢弃，避免陈旧数值混进今日 `lastResult`）。字段非法一律按 0。
+ */
+function sanitizeChannelSummaries(
+  raw: unknown,
+  providerDates: Record<string, string> | undefined,
+): Record<string, AutoCheckinChannelSummary> | undefined {
+  if (providerDates === undefined) return undefined
+  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return undefined
+  const num = (value: unknown): number => (typeof value === 'number' && Number.isFinite(value) ? value : 0)
+  const out: Record<string, AutoCheckinChannelSummary> = {}
+  for (const [provider, value] of Object.entries(raw)) {
+    if (!/^[a-z0-9][a-z0-9_-]{0,63}$/i.test(provider)) continue
+    if (providerDates[provider] === undefined) continue
+    if (typeof value !== 'object' || value === null || Array.isArray(value)) continue
+    const row = value as Record<string, unknown>
+    const byUnit = (typeof row.totalByUnit === 'object' && row.totalByUnit !== null)
+      ? row.totalByUnit as Record<string, unknown> : {}
+    out[provider] = {
+      claimed: num(row.claimed),
+      totalCredit: num(row.totalCredit),
+      totalByUnit: { token: num(byUnit.token), credit: num(byUnit.credit) },
+      alreadyClaimed: num(row.alreadyClaimed),
+      inactive: num(row.inactive),
+      failed: num(row.failed),
+      nonRetryableFailed: num(row.nonRetryableFailed),
+      coversToday: num(row.coversToday),
+    }
+    if (Object.keys(out).length >= MAX_CHANNEL_ENTRIES) break
+  }
+  return Object.keys(out).length > 0 ? out : undefined
+}
+
+/**
  * 归一化文档：非法值一律回落默认值（**不抛错**）。
  *
  * ⚠️ 与 RPC 写入路径的严格校验**不冲突**：那条路径面对用户输入，要拒绝非法值；
@@ -151,6 +212,7 @@ export function sanitizeAutoCheckin(raw: unknown): AutoCheckinDoc {
   const record = raw as Record<string, unknown>
   const ms = (value: unknown): number => (typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : 0)
   const providerDates = sanitizeProviderDates(record.providerDates)
+  const channelSummaries = sanitizeChannelSummaries(record.channelSummaries, providerDates)
   return {
     // ⚠️ **只有显式 `false` 才算关闭**（默认是打开的，见 `AutoCheckinDoc.enabled`）：
     // 写成 `=== true` 会让旧文档（没有该字段）与脏数据把开关静默关掉，与
@@ -162,6 +224,7 @@ export function sanitizeAutoCheckin(raw: unknown): AutoCheckinDoc {
     lastAt: ms(record.lastAt),
     channels: sanitizeChannels(record.channels),
     ...(providerDates === undefined ? {} : { providerDates }),
+    ...(channelSummaries === undefined ? {} : { channelSummaries }),
     dismissedRunAt: ms(record.dismissedRunAt),
   }
 }
@@ -274,6 +337,7 @@ class FileAutoCheckinStore implements AutoCheckinStore {
       lastAt: doc.lastAt,
       channels: doc.channels,
       ...(doc.providerDates === undefined ? {} : { providerDates: doc.providerDates }),
+      ...(doc.channelSummaries === undefined ? {} : { channelSummaries: doc.channelSummaries }),
       dismissedRunAt: doc.dismissedRunAt,
     }, null, 2), 'utf-8')
     renameSync(tmp, this.path)
@@ -307,6 +371,8 @@ interface RunTotals {
   alreadyClaimed: number
   inactive: number
   failed: number
+  /** 其中**不可重试**的失败数（凭据/风控限制，如 401/403/11140/RISK_BLOCKED）。 */
+  nonRetryableFailed: number
   /**
    * 其中**能证明「今天这一轮已被处理」**的账号数（来自 `summary.coversToday`）。
    *
@@ -323,7 +389,7 @@ interface RunTotals {
 }
 
 function emptyTotals(): RunTotals {
-  return { providers: 0, claimed: 0, totalCredit: 0, totalByUnit: { token: 0, credit: 0 }, alreadyClaimed: 0, inactive: 0, failed: 0, coversToday: 0, skipped: 0, errors: 0 }
+  return { providers: 0, claimed: 0, totalCredit: 0, totalByUnit: { token: 0, credit: 0 }, alreadyClaimed: 0, inactive: 0, failed: 0, nonRetryableFailed: 0, coversToday: 0, skipped: 0, errors: 0 }
 }
 
 /**
@@ -374,7 +440,10 @@ export function describeRun(totals: RunTotals): string {
     parts.push(`${totals.claimed} 个账号领取成功${amounts === null ? '' : `（${amounts}）`}`)
   }
   if (totals.alreadyClaimed > 0) parts.push(`${totals.alreadyClaimed} 个今天已领`)
-  if (totals.failed > 0) parts.push(`${totals.failed} 个失败`)
+  if (totals.inactive > 0) parts.push(`${totals.inactive} 个未开启`)
+  if (totals.failed > 0) {
+    parts.push(`${totals.failed} 个失败${totals.nonRetryableFailed > 0 ? `（含 ${totals.nonRetryableFailed} 个受限）` : ''}`)
+  }
   if (totals.errors > 0) parts.push(`${totals.errors} 个渠道出错`)
   if (totals.skipped > 0) parts.push(`${totals.skipped} 个渠道不支持签到`)
   if (parts.length === 0) return `${totals.providers} 个渠道：没有需要领取的账号`
@@ -421,6 +490,7 @@ export function describeChannel(summary: {
   alreadyClaimed: number
   inactive: number
   failed: number
+  nonRetryableFailed?: number
   /** 见 `RpcCreditsClaimSummary.coversToday`；缺省按 `claimed+alreadyClaimed` 兜底。 */
   coversToday?: number
   /**
@@ -441,7 +511,10 @@ export function describeChannel(summary: {
     parts.push(amounts === null ? `${summary.claimed} 个领取成功` : `${summary.claimed} 个 ${amounts}`)
   }
   if (summary.alreadyClaimed > 0) parts.push(`${summary.alreadyClaimed} 个今天已领`)
-  if (summary.failed > 0) parts.push(`${summary.failed} 个失败`)
+  if (summary.failed > 0) {
+    const nonRetryable = Math.min(summary.failed, summary.nonRetryableFailed ?? 0)
+    parts.push(nonRetryable === summary.failed ? `${summary.failed} 个受限失败` : `${summary.failed} 个失败`)
+  }
   if (summary.inactive > 0) parts.push(`${summary.inactive} 个未开启`)
   if (parts.length === 0) return '无可领'
   // ⚠️ 声称「今天已领」之前先自问一句：这些痕迹是不是**今天这一轮**的？
@@ -546,6 +619,12 @@ export function createAutoCheckin(deps: AutoCheckinDeps): AutoCheckin {
     if (stopped) return
     const providerDates = Object.fromEntries(Object.entries(doc.providerDates ?? {})
       .filter(([, date]) => date === runDate))
+    const summaryMap = new Map<string, AutoCheckinChannelSummary>()
+    for (const provider of providers) {
+      if (providerDates[provider] !== runDate) continue
+      const saved = doc.channelSummaries?.[provider]
+      if (saved !== undefined) summaryMap.set(provider, { ...saved, totalByUnit: { ...saved.totalByUnit } })
+    }
     const channels = new Map<string, string>(doc.lastAt > 0 && utc8DateString(doc.lastAt) === runDate
       ? doc.channels.map(entry => [entry.provider, entry.text]) : [])
     const unsupported = new Set<string>()
@@ -593,30 +672,45 @@ export function createAutoCheckin(deps: AutoCheckinDeps): AutoCheckin {
         deps.warn?.(`[channel-pack] 自动签到：${provider} 失败: ${message || '未知错误'}`)
         continue
       }
-      totals.providers += 1
       const summary = result.value?.summary
       if (summary === undefined) {
+        totals.providers += 1
         channels.set(provider, '无可领')
         continue
       }
-      totals.claimed += summary.claimed
-      totals.totalCredit += summary.totalCredit
-      // ★ 按单位累加（2026-10-04）：`totalByUnit` 缺省时回落到「全部按积分」，
-      //   兼容尚未上报该字段的旧宿主响应 —— 与 `coversToday` 的兜底同思路。
-      const byUnit = summary.totalByUnit ?? { credit: summary.totalCredit, token: 0 }
-      totals.totalByUnit.credit += Number(byUnit.credit) || 0
-      totals.totalByUnit.token += Number(byUnit.token) || 0
-      totals.alreadyClaimed += summary.alreadyClaimed
-      totals.inactive += summary.inactive
-      totals.failed += summary.failed
-      // ⚠️ 记账口径**只认**这一项：渠道用 `coversToday` 自己声明「这条痕迹是不是
-      // 今天这一轮的」。缺省回落到 `claimed + alreadyClaimed`，是为了兼容尚未
-      // 上报该字段的旧响应（缺字段 ≠ 0，否则整轮会被判成「什么都没证明」）。
-      const covered = summary.coversToday ?? (summary.claimed + summary.alreadyClaimed)
-      totals.coversToday += covered
-      if (covered > 0 && summary.failed === 0
-        && covered >= summary.claimed + summary.alreadyClaimed) providerDates[provider] = runDate
-      channels.set(provider, describeChannel(summary))
+      const claimed = summary.claimed ?? 0
+      const alreadyClaimed = summary.alreadyClaimed ?? 0
+      const inactive = summary.inactive ?? 0
+      const failed = summary.failed ?? 0
+      const nonRetryableFailed = Math.min(failed, summary.nonRetryableFailed ?? 0)
+      const retryableFailed = failed - nonRetryableFailed
+      const byUnit = summary.totalByUnit ?? { credit: summary.totalCredit ?? 0, token: 0 }
+      const covered = summary.coversToday ?? (claimed + alreadyClaimed)
+      const expectedCovered = summary.coversToday === undefined ? (claimed + alreadyClaimed) : (claimed + alreadyClaimed + inactive)
+
+      summaryMap.set(provider, {
+        claimed,
+        totalCredit: summary.totalCredit ?? 0,
+        totalByUnit: { token: Number(byUnit.token) || 0, credit: Number(byUnit.credit) || 0 },
+        alreadyClaimed,
+        inactive,
+        failed,
+        nonRetryableFailed,
+        coversToday: covered,
+      })
+
+      if (retryableFailed === 0 && covered + nonRetryableFailed > 0 && covered >= expectedCovered) {
+        providerDates[provider] = runDate
+      }
+      channels.set(provider, describeChannel({
+        ...summary,
+        claimed,
+        alreadyClaimed,
+        inactive,
+        failed,
+        nonRetryableFailed,
+        coversToday: covered,
+      }))
     }
 
     if (stopped) {
@@ -624,8 +718,27 @@ export function createAutoCheckin(deps: AutoCheckinDeps): AutoCheckin {
       return
     }
 
+    for (const saved of summaryMap.values()) {
+      totals.providers += 1
+      totals.claimed += saved.claimed
+      totals.totalCredit += saved.totalCredit
+      totals.totalByUnit.credit += saved.totalByUnit.credit
+      totals.totalByUnit.token += saved.totalByUnit.token
+      totals.alreadyClaimed += saved.alreadyClaimed
+      totals.inactive += saved.inactive
+      totals.failed += saved.failed
+      totals.nonRetryableFailed += saved.nonRetryableFailed
+      totals.coversToday += saved.coversToday
+    }
+
     const complete = Object.keys(providerDates).length > 0 && providers.every(provider =>
       isAutoCheckinExcluded(provider) || unsupported.has(provider) || providerDates[provider] === runDate)
+
+    const channelSummaries = Object.fromEntries(
+      providers
+        .filter((provider) => providerDates[provider] === runDate && summaryMap.has(provider))
+        .map((provider) => [provider, summaryMap.get(provider)!]),
+    )
 
     doc = {
       ...doc,
@@ -635,6 +748,7 @@ export function createAutoCheckin(deps: AutoCheckinDeps): AutoCheckin {
       channels: providers.flatMap(provider => channels.has(provider)
         ? [{ provider, text: channels.get(provider)! }] : []),
       providerDates,
+      ...(Object.keys(channelSummaries).length > 0 ? { channelSummaries } : { channelSummaries: undefined }),
       // ⚠️ 新一轮跑完要**清掉上一次的「已关闭」标记**：否则用户关过一次后，
       // 明天的新结果会被旧标记静默藏住（`dismissed` 的判据是 lastAt 相等）。
       dismissedRunAt: 0,

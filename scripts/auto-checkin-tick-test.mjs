@@ -325,6 +325,78 @@ await check('a provider with a failed account is not covered by another successf
   checkin.stop()
 })
 
+await check('Qoder pre-10:00 inactive retries while post-10:00 inactive settles without losing earlier gains', async () => {
+  const { checkin, timers, state, stored } = harness({ clock: utc8('2026-10-27', 9) })
+  state.providers = ['buddy', 'qoder', 'raccoon']
+  state.respond = provider => {
+    if (provider === 'raccoon') return { ok: false, error: { message: '不支持每日签到' } }
+    if (provider === 'buddy') {
+      return { ok: true, value: { summary: { claimed: 2, alreadyClaimed: 1, inactive: 0, failed: 0, totalCredit: 200, coversToday: 3 }, accounts: [] } }
+    }
+    const postRefresh = state.clock >= utc8('2026-10-27', 10)
+    return {
+      ok: true,
+      value: {
+        summary: {
+          claimed: 0, alreadyClaimed: 0, inactive: 2, failed: 0, totalCredit: 0,
+          coversToday: postRefresh ? 2 : 0,
+        },
+        accounts: [],
+      },
+    }
+  }
+  checkin.start()
+  await settle()
+  assert.equal(checkin.state().ranToday, false)
+  assert.deepEqual(stored.providerDates, { buddy: '2026-10-27' })
+  assert.match(stored.lastResult, /2 个账号领取成功（\+200积分）/)
+  assert.match(stored.lastResult, /2 个未开启/)
+  assert.match(stored.lastResult, /1 个渠道不支持签到/)
+
+  state.clock = utc8('2026-10-27', 12)
+  timers.tick.fn()
+  await settle()
+  assert.equal(checkin.state().ranToday, true)
+  assert.deepEqual(stored.providerDates, { buddy: '2026-10-27', qoder: '2026-10-27' })
+  assert.match(stored.lastResult, /\+200积分/, 'full-day summary retains earlier buddy gains after qoder retry')
+  assert.match(stored.lastResult, /2 个未开启/)
+  assert.deepEqual(state.claims, ['buddy', 'qoder', 'raccoon', 'qoder', 'raccoon'])
+  checkin.stop()
+})
+
+await check('nonRetryable failures settle today while mixed retryable failures still retry', async () => {
+  const mixed = harness({ clock: utc8('2026-10-27', 11) })
+  mixed.state.providers = ['workbuddy']
+  mixed.state.respond = () => ({
+    ok: true,
+    value: {
+      summary: { claimed: 0, alreadyClaimed: 0, inactive: 0, failed: 6, nonRetryableFailed: 5, totalCredit: 0, coversToday: 0 },
+      accounts: [],
+    },
+  })
+  mixed.checkin.start()
+  await settle()
+  assert.equal(mixed.checkin.state().ranToday, false, 'transient failure must keep retrying')
+  assert.deepEqual(mixed.stored.providerDates, {})
+  mixed.checkin.stop()
+
+  const settled = harness({ clock: utc8('2026-10-27', 11) })
+  settled.state.providers = ['codearts', 'workbuddy']
+  settled.state.respond = provider => provider === 'codearts'
+    ? { ok: true, value: { summary: { claimed: 1, alreadyClaimed: 0, inactive: 0, failed: 0, totalCredit: 100, coversToday: 1 }, accounts: [] } }
+    : { ok: true, value: { summary: { claimed: 0, alreadyClaimed: 0, inactive: 0, failed: 6, nonRetryableFailed: 6, totalCredit: 0, coversToday: 0 }, accounts: [] } }
+  settled.checkin.start()
+  await settle()
+  assert.equal(settled.checkin.state().ranToday, true)
+  assert.deepEqual(settled.stored.providerDates, { codearts: '2026-10-27', workbuddy: '2026-10-27' })
+  assert.match(settled.stored.lastResult, /6 个失败（含 6 个受限）/)
+  assert.equal(settled.stored.channels.find(c => c.provider === 'workbuddy').text, '6 个受限失败')
+  settled.timers.tick.fn()
+  await settle()
+  assert.deepEqual(settled.state.claims, ['codearts', 'workbuddy'], 'settled restricted accounts do not re-trigger on tick')
+  settled.checkin.stop()
+})
+
 await check('默认常量符合设计（巡检 2.5h、退避 1h）', async () => {
   assert.equal(AUTO_CHECKIN_TICK_MS, 150 * 60 * 1000)
   assert.equal(AUTO_CHECKIN_RETRY_MS, 60 * 60 * 1000)

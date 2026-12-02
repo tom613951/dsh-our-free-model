@@ -413,6 +413,12 @@ export interface RpcCreditsClaimSummary {
   inactive: number
   failed: number
   /**
+   * 其中**不可重试**的失败条数（账号级凭据 / 风控限制，如 401 / 403 / 11140 /
+   * RISK_BLOCKED）。上层据此把「全部失败都是受限」的渠道当作今日已结算，
+   * 避免反复重试且永不计入今日覆盖。缺省（`undefined`）= 没有此类失败。
+   */
+  nonRetryableFailed?: number
+  /**
    * 其中**能证明「今天这一轮已被处理」**的条数（`claimed` + `alreadyClaimed`
    * 里 `coversToday !== false` 的那些）。
    *

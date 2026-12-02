@@ -61246,6 +61246,7 @@ function buildHeartbeatFailure(status, rawBody, parsed) {
     return {
       kind: "failed",
       code: 401,
+      nonRetryable: true,
       message: fallbackText ? `\u51ED\u636E\u5DF2\u5931\u6548\uFF08HTTP 401\uFF09\uFF1A${fallbackText}` : "\u51ED\u636E\u5DF2\u5931\u6548\uFF08HTTP 401\uFF09\uFF0C\u8BF7\u91CD\u65B0\u767B\u5F55"
     };
   }
@@ -61254,12 +61255,14 @@ function buildHeartbeatFailure(status, rawBody, parsed) {
       return {
         kind: "failed",
         code: 403,
+        nonRetryable: true,
         message: `\u8D26\u53F7\u89E6\u53D1\u98CE\u63A7\u9650\u5236\uFF0811140\uFF09\uFF1A${fallbackText || "\u8D26\u53F7\u5B58\u5728\u5F02\u5E38\u884C\u4E3A\uFF0C\u5DF2\u88AB\u9650\u5236\u4F7F\u7528"}`
       };
     }
     return {
       kind: "failed",
       code: 403,
+      nonRetryable: true,
       message: fallbackText ? `\u5FC3\u8DF3\u8BF7\u6C42\u88AB\u62D2\u7EDD\uFF08HTTP 403${errCode ? `/${errCode}` : ""}\uFF09\uFF1A${fallbackText}` : "\u51ED\u636E\u5DF2\u5931\u6548\u6216\u6743\u9650\u53D7\u9650\uFF08HTTP 403\uFF09\uFF0C\u8BF7\u91CD\u65B0\u767B\u5F55"
     };
   }
@@ -62983,10 +62986,15 @@ async function claimQoderCampaign(credential, product, campaignId, fetcher = fet
       return { kind: "inactive", message: QODER_CAMPAIGN_FAILURE_CN.SAME_PERSON_ALREADY_CLAIMED };
     }
     if (codeKey !== void 0 && QODER_CAMPAIGN_FAILURE_CN[codeKey] !== void 0) {
-      return { kind: "failed", code: response.status, message: QODER_CAMPAIGN_FAILURE_CN[codeKey] };
+      return {
+        kind: "failed",
+        code: response.status,
+        message: QODER_CAMPAIGN_FAILURE_CN[codeKey],
+        ...codeKey === "RISK_BLOCKED" ? { nonRetryable: true } : {}
+      };
     }
     if (response.status === 401 || response.status === 403) {
-      return { kind: "failed", code: response.status, message: describeNonJson(response.status, text) };
+      return { kind: "failed", code: response.status, message: describeNonJson(response.status, text), nonRetryable: true };
     }
     return { kind: "failed", code: response.status, message: result.message ?? describeNonJson(response.status, text) };
   }
@@ -63033,39 +63041,47 @@ async function claimQoderDailyCheckin(credential, product, fetcher = fetch, nowM
       (c) => c.actionType === "CLAIM_BENEFIT" && c.claimStatus === "CLAIMED"
     );
     if (claimedBefore) {
-      if (!refreshed) return { kind: "inactive", message: NOT_REFRESHED_YET_HINT };
+      if (!refreshed) return { kind: "inactive", message: NOT_REFRESHED_YET_HINT, ...stale };
       return { kind: "already-claimed", message: "\u4ECA\u5929\u5DF2\u9886\u53D6" };
     }
     const benefitReasons = parsed.campaigns.filter((c) => c.actionType === "CLAIM_BENEFIT" && c.unavailableReason !== void 0).map((c) => c.unavailableReason.toUpperCase());
     for (const reason of benefitReasons) {
       if (reason === "RISK_BLOCKED" || reason === "RISK_DEPENDENCY_UNAVAILABLE") {
-        return { kind: "failed", code: -1, message: QODER_CAMPAIGN_FAILURE_CN[reason] };
+        return {
+          kind: "failed",
+          code: -1,
+          message: QODER_CAMPAIGN_FAILURE_CN[reason],
+          ...reason === "RISK_BLOCKED" ? { nonRetryable: true } : {}
+        };
       }
       if (reason === "SAME_PERSON_ALREADY_CLAIMED" || reason === "REDEMPTION_CODE_OUT_OF_STOCK" || reason === "ACHIEVEMENT_NOT_COMPLETED" || reason === "CAMPAIGN_NOT_ACTIVE") {
-        return { kind: "inactive", message: QODER_CAMPAIGN_FAILURE_CN[reason] };
+        return { kind: "inactive", message: QODER_CAMPAIGN_FAILURE_CN[reason], ...stale };
       }
     }
     const usage = await fetchQoderUsageRaw(credential, product, fetcher);
     if (isQoderNotActivated(parsed, usage)) {
-      return { kind: "inactive", message: NOT_ACTIVATED_HINT, actionRequired: true };
+      return { kind: "inactive", message: NOT_ACTIVATED_HINT, actionRequired: true, ...stale };
     }
-    return { kind: "inactive", message: "\u5F53\u524D\u6CA1\u6709\u53EF\u9886\u53D6\u7684\u6D3B\u52A8" };
+    return { kind: "inactive", message: "\u5F53\u524D\u6CA1\u6709\u53EF\u9886\u53D6\u7684\u6D3B\u52A8", ...stale };
   }
   let total = 0;
   let firstError;
+  let firstErrorNonRetryable = false;
   let anyAlreadyClaimed = false;
   let anyInactiveMsg;
   for (const target of targets) {
     const outcome = await claimQoderCampaign(credential, product, target.campaignId, fetcher);
     if (outcome.kind === "claimed") total += outcome.credit;
-    else if (outcome.kind === "failed" && firstError === void 0) firstError = outcome.message;
-    else if (outcome.kind === "already-claimed") anyAlreadyClaimed = true;
+    else if (outcome.kind === "failed" && firstError === void 0) {
+      firstError = outcome.message;
+      firstErrorNonRetryable = outcome.nonRetryable === true;
+    } else if (outcome.kind === "already-claimed") anyAlreadyClaimed = true;
     else if (outcome.kind === "inactive" && anyInactiveMsg === void 0) anyInactiveMsg = outcome.message;
   }
   if (total > 0) return { kind: "claimed", credit: total, streakDays: 0, isStreakDay: false, ...stale };
-  if (firstError !== void 0) return { kind: "failed", code: -1, message: firstError };
+  if (firstError !== void 0) return { kind: "failed", code: -1, message: firstError, ...firstErrorNonRetryable ? { nonRetryable: true } : {} };
   if (anyAlreadyClaimed) return { kind: "already-claimed", message: "\u4ECA\u5929\u5DF2\u9886\u53D6", ...stale };
-  if (anyInactiveMsg !== void 0) return { kind: "inactive", message: anyInactiveMsg };
+  if (anyInactiveMsg !== void 0) return { kind: "inactive", message: anyInactiveMsg, ...stale };
   return { kind: "already-claimed", message: "\u4ECA\u5929\u5DF2\u9886\u53D6", ...stale };
 }
 
@@ -65281,11 +65297,37 @@ function sanitizeProviderDates(raw) {
   if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return void 0;
   return Object.fromEntries(Object.entries(raw).filter(([provider, date]) => /^[a-z0-9][a-z0-9_-]{0,63}$/i.test(provider) && typeof date === "string" && DATE_RE.test(date)).slice(0, MAX_CHANNEL_ENTRIES));
 }
+function sanitizeChannelSummaries(raw, providerDates) {
+  if (providerDates === void 0) return void 0;
+  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return void 0;
+  const num2 = (value) => typeof value === "number" && Number.isFinite(value) ? value : 0;
+  const out = {};
+  for (const [provider, value] of Object.entries(raw)) {
+    if (!/^[a-z0-9][a-z0-9_-]{0,63}$/i.test(provider)) continue;
+    if (providerDates[provider] === void 0) continue;
+    if (typeof value !== "object" || value === null || Array.isArray(value)) continue;
+    const row = value;
+    const byUnit = typeof row.totalByUnit === "object" && row.totalByUnit !== null ? row.totalByUnit : {};
+    out[provider] = {
+      claimed: num2(row.claimed),
+      totalCredit: num2(row.totalCredit),
+      totalByUnit: { token: num2(byUnit.token), credit: num2(byUnit.credit) },
+      alreadyClaimed: num2(row.alreadyClaimed),
+      inactive: num2(row.inactive),
+      failed: num2(row.failed),
+      nonRetryableFailed: num2(row.nonRetryableFailed),
+      coversToday: num2(row.coversToday)
+    };
+    if (Object.keys(out).length >= MAX_CHANNEL_ENTRIES) break;
+  }
+  return Object.keys(out).length > 0 ? out : void 0;
+}
 function sanitizeAutoCheckin(raw) {
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return { ...DEFAULT_AUTO_CHECKIN };
   const record = raw;
   const ms = (value) => typeof value === "number" && Number.isFinite(value) && value > 0 ? value : 0;
   const providerDates = sanitizeProviderDates(record.providerDates);
+  const channelSummaries = sanitizeChannelSummaries(record.channelSummaries, providerDates);
   return {
     // ⚠️ **只有显式 `false` 才算关闭**（默认是打开的，见 `AutoCheckinDoc.enabled`）：
     // 写成 `=== true` 会让旧文档（没有该字段）与脏数据把开关静默关掉，与
@@ -65297,6 +65339,7 @@ function sanitizeAutoCheckin(raw) {
     lastAt: ms(record.lastAt),
     channels: sanitizeChannels(record.channels),
     ...providerDates === void 0 ? {} : { providerDates },
+    ...channelSummaries === void 0 ? {} : { channelSummaries },
     dismissedRunAt: ms(record.dismissedRunAt)
   };
 }
@@ -65349,6 +65392,7 @@ var FileAutoCheckinStore = class {
       lastAt: doc.lastAt,
       channels: doc.channels,
       ...doc.providerDates === void 0 ? {} : { providerDates: doc.providerDates },
+      ...doc.channelSummaries === void 0 ? {} : { channelSummaries: doc.channelSummaries },
       dismissedRunAt: doc.dismissedRunAt
     }, null, 2), "utf-8");
     renameSync7(tmp, this.path);
@@ -65363,7 +65407,7 @@ function createAutoCheckinStore(ctx) {
   return new FileAutoCheckinStore(join8(home, "channel-pack", AUTO_CHECKIN_FILE), ctx.logger);
 }
 function emptyTotals2() {
-  return { providers: 0, claimed: 0, totalCredit: 0, totalByUnit: { token: 0, credit: 0 }, alreadyClaimed: 0, inactive: 0, failed: 0, coversToday: 0, skipped: 0, errors: 0 };
+  return { providers: 0, claimed: 0, totalCredit: 0, totalByUnit: { token: 0, credit: 0 }, alreadyClaimed: 0, inactive: 0, failed: 0, nonRetryableFailed: 0, coversToday: 0, skipped: 0, errors: 0 };
 }
 function isUnsupportedCheckin(message2) {
   return message2.includes("\u4E0D\u652F\u6301\u6BCF\u65E5\u7B7E\u5230") || message2.includes("unsupported provider");
@@ -65378,7 +65422,10 @@ function describeRun(totals) {
     parts.push(`${totals.claimed} \u4E2A\u8D26\u53F7\u9886\u53D6\u6210\u529F${amounts === null ? "" : `\uFF08${amounts}\uFF09`}`);
   }
   if (totals.alreadyClaimed > 0) parts.push(`${totals.alreadyClaimed} \u4E2A\u4ECA\u5929\u5DF2\u9886`);
-  if (totals.failed > 0) parts.push(`${totals.failed} \u4E2A\u5931\u8D25`);
+  if (totals.inactive > 0) parts.push(`${totals.inactive} \u4E2A\u672A\u5F00\u542F`);
+  if (totals.failed > 0) {
+    parts.push(`${totals.failed} \u4E2A\u5931\u8D25${totals.nonRetryableFailed > 0 ? `\uFF08\u542B ${totals.nonRetryableFailed} \u4E2A\u53D7\u9650\uFF09` : ""}`);
+  }
   if (totals.errors > 0) parts.push(`${totals.errors} \u4E2A\u6E20\u9053\u51FA\u9519`);
   if (totals.skipped > 0) parts.push(`${totals.skipped} \u4E2A\u6E20\u9053\u4E0D\u652F\u6301\u7B7E\u5230`);
   if (parts.length === 0) return `${totals.providers} \u4E2A\u6E20\u9053\uFF1A\u6CA1\u6709\u9700\u8981\u9886\u53D6\u7684\u8D26\u53F7`;
@@ -65391,7 +65438,10 @@ function describeChannel(summary) {
     parts.push(amounts === null ? `${summary.claimed} \u4E2A\u9886\u53D6\u6210\u529F` : `${summary.claimed} \u4E2A ${amounts}`);
   }
   if (summary.alreadyClaimed > 0) parts.push(`${summary.alreadyClaimed} \u4E2A\u4ECA\u5929\u5DF2\u9886`);
-  if (summary.failed > 0) parts.push(`${summary.failed} \u4E2A\u5931\u8D25`);
+  if (summary.failed > 0) {
+    const nonRetryable = Math.min(summary.failed, summary.nonRetryableFailed ?? 0);
+    parts.push(nonRetryable === summary.failed ? `${summary.failed} \u4E2A\u53D7\u9650\u5931\u8D25` : `${summary.failed} \u4E2A\u5931\u8D25`);
+  }
   if (summary.inactive > 0) parts.push(`${summary.inactive} \u4E2A\u672A\u5F00\u542F`);
   if (parts.length === 0) return "\u65E0\u53EF\u9886";
   const coversToday = summary.coversToday ?? summary.claimed + summary.alreadyClaimed;
@@ -65436,6 +65486,12 @@ function createAutoCheckin(deps) {
     }
     if (stopped) return;
     const providerDates = Object.fromEntries(Object.entries(doc.providerDates ?? {}).filter(([, date]) => date === runDate));
+    const summaryMap = /* @__PURE__ */ new Map();
+    for (const provider of providers) {
+      if (providerDates[provider] !== runDate) continue;
+      const saved = doc.channelSummaries?.[provider];
+      if (saved !== void 0) summaryMap.set(provider, { ...saved, totalByUnit: { ...saved.totalByUnit } });
+    }
     const channels = new Map(doc.lastAt > 0 && utc8DateString(doc.lastAt) === runDate ? doc.channels.map((entry) => [entry.provider, entry.text]) : []);
     const unsupported2 = /* @__PURE__ */ new Set();
     for (const provider of providers) {
@@ -65479,30 +65535,64 @@ function createAutoCheckin(deps) {
         deps.warn?.(`[channel-pack] \u81EA\u52A8\u7B7E\u5230\uFF1A${provider} \u5931\u8D25: ${message2 || "\u672A\u77E5\u9519\u8BEF"}`);
         continue;
       }
-      totals.providers += 1;
       const summary = result.value?.summary;
       if (summary === void 0) {
+        totals.providers += 1;
         channels.set(provider, "\u65E0\u53EF\u9886");
         continue;
       }
-      totals.claimed += summary.claimed;
-      totals.totalCredit += summary.totalCredit;
-      const byUnit = summary.totalByUnit ?? { credit: summary.totalCredit, token: 0 };
-      totals.totalByUnit.credit += Number(byUnit.credit) || 0;
-      totals.totalByUnit.token += Number(byUnit.token) || 0;
-      totals.alreadyClaimed += summary.alreadyClaimed;
-      totals.inactive += summary.inactive;
-      totals.failed += summary.failed;
-      const covered = summary.coversToday ?? summary.claimed + summary.alreadyClaimed;
-      totals.coversToday += covered;
-      if (covered > 0 && summary.failed === 0 && covered >= summary.claimed + summary.alreadyClaimed) providerDates[provider] = runDate;
-      channels.set(provider, describeChannel(summary));
+      const claimed = summary.claimed ?? 0;
+      const alreadyClaimed = summary.alreadyClaimed ?? 0;
+      const inactive = summary.inactive ?? 0;
+      const failed = summary.failed ?? 0;
+      const nonRetryableFailed = Math.min(failed, summary.nonRetryableFailed ?? 0);
+      const retryableFailed = failed - nonRetryableFailed;
+      const byUnit = summary.totalByUnit ?? { credit: summary.totalCredit ?? 0, token: 0 };
+      const covered = summary.coversToday ?? claimed + alreadyClaimed;
+      const expectedCovered = summary.coversToday === void 0 ? claimed + alreadyClaimed : claimed + alreadyClaimed + inactive;
+      summaryMap.set(provider, {
+        claimed,
+        totalCredit: summary.totalCredit ?? 0,
+        totalByUnit: { token: Number(byUnit.token) || 0, credit: Number(byUnit.credit) || 0 },
+        alreadyClaimed,
+        inactive,
+        failed,
+        nonRetryableFailed,
+        coversToday: covered
+      });
+      if (retryableFailed === 0 && covered + nonRetryableFailed > 0 && covered >= expectedCovered) {
+        providerDates[provider] = runDate;
+      }
+      channels.set(provider, describeChannel({
+        ...summary,
+        claimed,
+        alreadyClaimed,
+        inactive,
+        failed,
+        nonRetryableFailed,
+        coversToday: covered
+      }));
     }
     if (stopped) {
       deps.warn?.("[channel-pack] \u81EA\u52A8\u7B7E\u5230\u56E0\u5BBF\u4E3B\u5173\u95ED\u4E2D\u65AD\uFF0C\u672A\u8BB0\u5165\u4ECA\u65E5\uFF08\u4E0B\u6B21\u542F\u52A8\u4F1A\u91CD\u8BD5\uFF09");
       return;
     }
+    for (const saved of summaryMap.values()) {
+      totals.providers += 1;
+      totals.claimed += saved.claimed;
+      totals.totalCredit += saved.totalCredit;
+      totals.totalByUnit.credit += saved.totalByUnit.credit;
+      totals.totalByUnit.token += saved.totalByUnit.token;
+      totals.alreadyClaimed += saved.alreadyClaimed;
+      totals.inactive += saved.inactive;
+      totals.failed += saved.failed;
+      totals.nonRetryableFailed += saved.nonRetryableFailed;
+      totals.coversToday += saved.coversToday;
+    }
     const complete = Object.keys(providerDates).length > 0 && providers.every((provider) => isAutoCheckinExcluded(provider) || unsupported2.has(provider) || providerDates[provider] === runDate);
+    const channelSummaries = Object.fromEntries(
+      providers.filter((provider) => providerDates[provider] === runDate && summaryMap.has(provider)).map((provider) => [provider, summaryMap.get(provider)])
+    );
     doc = {
       ...doc,
       lastDate: complete ? runDate : "",
@@ -65510,6 +65600,7 @@ function createAutoCheckin(deps) {
       lastAt: now(),
       channels: providers.flatMap((provider) => channels.has(provider) ? [{ provider, text: channels.get(provider) }] : []),
       providerDates,
+      ...Object.keys(channelSummaries).length > 0 ? { channelSummaries } : { channelSummaries: void 0 },
       // ⚠️ 新一轮跑完要**清掉上一次的「已关闭」标记**：否则用户关过一次后，
       // 明天的新结果会被旧标记静默藏住（`dismissed` 的判据是 lastAt 相等）。
       dismissedRunAt: 0
@@ -65691,6 +65782,7 @@ function computeClaimSummary(outcomes) {
     coversToday: 0,
     totalByUnit: { token: 0, credit: 0 }
   };
+  let nonRetryableFailed = 0;
   for (const outcome of outcomes) {
     switch (outcome.kind) {
       case "claimed":
@@ -65705,9 +65797,11 @@ function computeClaimSummary(outcomes) {
         break;
       case "inactive":
         summary.inactive += 1;
+        if (outcome.coversToday !== false) summary.coversToday += 1;
         break;
       case "failed":
         summary.failed += 1;
+        if (outcome.nonRetryable === true) nonRetryableFailed += 1;
         break;
       default: {
         const exhaustive = outcome;
@@ -65717,7 +65811,7 @@ function computeClaimSummary(outcomes) {
       }
     }
   }
-  return summary;
+  return nonRetryableFailed > 0 ? { ...summary, nonRetryableFailed } : summary;
 }
 async function collectCreditsStatus(accounts, product, deps) {
   const fetchStatus = deps.fetchStatus ?? (async () => {
@@ -65780,6 +65874,9 @@ async function collectClaimResults(accounts, product, deps) {
       };
     }
     outcomes.push(outcome);
+    if (outcome.kind === "failed") {
+      deps.warn?.(`[channel-pack] \u8D26\u53F7\u7B7E\u5230/\u6FC0\u6D3B\u5931\u8D25 (${entry.provider} / ${entry.nickname || entry.id}): ${outcome.message}`);
+    }
     results.push({ accountId: entry.id, nickname: entry.nickname, outcome });
   }
   return { results, summary: computeClaimSummary(outcomes) };
@@ -67133,6 +67230,9 @@ function registerChannelPackEndpoints(ctx, pool, lobsterai, qoder, qoderCn, trae
               continue;
             }
             const outcome = await loomy.claimDailyQuota(credential);
+            if (outcome.kind === "failed") {
+              ctx.logger?.warn?.(`[channel-pack] \u8D26\u53F7\u7B7E\u5230/\u6FC0\u6D3B\u5931\u8D25 (${account2.provider} / ${account2.nickname || account2.id}): ${outcome.message}`);
+            }
             values.push({ accountId: account2.id, nickname: account2.nickname, outcome });
           }
           return {
@@ -67203,6 +67303,9 @@ function registerChannelPackEndpoints(ctx, pool, lobsterai, qoder, qoderCn, trae
               }
             }
             for (const outcome of accountOutcomes) {
+              if (outcome.kind === "failed") {
+                ctx.logger?.warn?.(`[channel-pack] \u8D26\u53F7\u7B7E\u5230/\u6FC0\u6D3B\u5931\u8D25 (${account2.provider} / ${account2.nickname || account2.id}): ${outcome.message}`);
+              }
               results.push({ accountId: account2.id, nickname: account2.nickname, outcome });
               outcomes.push(outcome);
             }

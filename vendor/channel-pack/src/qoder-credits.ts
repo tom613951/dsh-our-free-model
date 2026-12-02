@@ -664,10 +664,15 @@ export async function claimQoderCampaign(
       return { kind: 'inactive', message: QODER_CAMPAIGN_FAILURE_CN.SAME_PERSON_ALREADY_CLAIMED }
     }
     if (codeKey !== undefined && QODER_CAMPAIGN_FAILURE_CN[codeKey] !== undefined) {
-      return { kind: 'failed', code: response.status, message: QODER_CAMPAIGN_FAILURE_CN[codeKey]! }
+      return {
+        kind: 'failed',
+        code: response.status,
+        message: QODER_CAMPAIGN_FAILURE_CN[codeKey]!,
+        ...(codeKey === 'RISK_BLOCKED' ? { nonRetryable: true } : {}),
+      }
     }
     if (response.status === 401 || response.status === 403) {
-      return { kind: 'failed', code: response.status, message: describeNonJson(response.status, text) }
+      return { kind: 'failed', code: response.status, message: describeNonJson(response.status, text), nonRetryable: true }
     }
     return { kind: 'failed', code: response.status, message: result.message ?? describeNonJson(response.status, text) }
   }
@@ -756,7 +761,7 @@ export async function claimQoderDailyCheckin(
     if (claimedBefore) {
       // 刷新前看到的那条 `CLAIMED` 属于**昨天**。说成「今天已领取」是谎报，
       // 且方向不可逆（用户会以为今天不必再领，官方 IDE 里却还没刷新）。
-      if (!refreshed) return { kind: 'inactive', message: NOT_REFRESHED_YET_HINT }
+      if (!refreshed) return { kind: 'inactive', message: NOT_REFRESHED_YET_HINT, ...stale }
       return { kind: 'already-claimed', message: '今天已领取' }
     }
 
@@ -765,7 +770,12 @@ export async function claimQoderDailyCheckin(
       .map((c) => c.unavailableReason!.toUpperCase())
     for (const reason of benefitReasons) {
       if (reason === 'RISK_BLOCKED' || reason === 'RISK_DEPENDENCY_UNAVAILABLE') {
-        return { kind: 'failed', code: -1, message: QODER_CAMPAIGN_FAILURE_CN[reason]! }
+        return {
+          kind: 'failed',
+          code: -1,
+          message: QODER_CAMPAIGN_FAILURE_CN[reason]!,
+          ...(reason === 'RISK_BLOCKED' ? { nonRetryable: true } : {}),
+        }
       }
       if (
         reason === 'SAME_PERSON_ALREADY_CLAIMED' ||
@@ -773,7 +783,7 @@ export async function claimQoderDailyCheckin(
         reason === 'ACHIEVEMENT_NOT_COMPLETED' ||
         reason === 'CAMPAIGN_NOT_ACTIVE'
       ) {
-        return { kind: 'inactive', message: QODER_CAMPAIGN_FAILURE_CN[reason]! }
+        return { kind: 'inactive', message: QODER_CAMPAIGN_FAILURE_CN[reason]!, ...stale }
       }
     }
 
@@ -784,19 +794,23 @@ export async function claimQoderDailyCheckin(
       // ⚠️ `actionRequired: true` 是给 UI 的**显式信号**（而非让它去猜文案）：
       // 这条 inactive 需要用户去官方客户端登录一次，必须单独醒目展示。
       // 理由与前端约定见 `credits.ts` 的 `ClaimOutcome.actionRequired`。
-      return { kind: 'inactive', message: NOT_ACTIVATED_HINT, actionRequired: true }
+      return { kind: 'inactive', message: NOT_ACTIVATED_HINT, actionRequired: true, ...stale }
     }
-    return { kind: 'inactive', message: '当前没有可领取的活动' }
+    return { kind: 'inactive', message: '当前没有可领取的活动', ...stale }
   }
 
   let total = 0
   let firstError: string | undefined
+  let firstErrorNonRetryable = false
   let anyAlreadyClaimed = false
   let anyInactiveMsg: string | undefined
   for (const target of targets) {
     const outcome = await claimQoderCampaign(credential, product, target.campaignId, fetcher)
     if (outcome.kind === 'claimed') total += outcome.credit
-    else if (outcome.kind === 'failed' && firstError === undefined) firstError = outcome.message
+    else if (outcome.kind === 'failed' && firstError === undefined) {
+      firstError = outcome.message
+      firstErrorNonRetryable = outcome.nonRetryable === true
+    }
     else if (outcome.kind === 'already-claimed') anyAlreadyClaimed = true
     else if (outcome.kind === 'inactive' && anyInactiveMsg === undefined) anyInactiveMsg = outcome.message
   }
@@ -804,8 +818,8 @@ export async function claimQoderDailyCheckin(
   // 真实动作（该如实报「领取成功」），但**不证明今天已被处理**，记账方必须
   // 能把这两种情况分开（否则当天 10 点刷新后的额度就没人领了）。
   if (total > 0) return { kind: 'claimed', credit: total, streakDays: 0, isStreakDay: false, ...stale }
-  if (firstError !== undefined) return { kind: 'failed', code: -1, message: firstError }
+  if (firstError !== undefined) return { kind: 'failed', code: -1, message: firstError, ...(firstErrorNonRetryable ? { nonRetryable: true } : {}) }
   if (anyAlreadyClaimed) return { kind: 'already-claimed', message: '今天已领取', ...stale }
-  if (anyInactiveMsg !== undefined) return { kind: 'inactive', message: anyInactiveMsg }
+  if (anyInactiveMsg !== undefined) return { kind: 'inactive', message: anyInactiveMsg, ...stale }
   return { kind: 'already-claimed', message: '今天已领取', ...stale }
 }

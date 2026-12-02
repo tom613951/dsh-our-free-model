@@ -17,7 +17,7 @@ export function ChannelBrowser({ rpc, summary }: { rpc: Rpc; summary: Summary & 
   const [search, setSearch] = useState('')
   const [filter, setFilter] = useState('all')
   const [selected, select] = useState<string>()
-  const [auto, setAuto] = useState<{ enabled: boolean; running?: boolean; ranToday?: boolean }>()
+  const [auto, setAuto] = useState<{ enabled: boolean; running?: boolean; ranToday?: boolean; lastResult?: string; channels?: Array<{ provider: string; text: string }> }>()
   const [busy, setBusy] = useState(false)
   const mounted = useRef(false)
   const sequence = useRef(0)
@@ -79,14 +79,23 @@ export function ChannelBrowser({ rpc, summary }: { rpc: Rpc; summary: Summary & 
       <div className="ch-metric"><span className="ch-metric-icon"><ShieldCheck size={16} /></span>
         <div className="ch-metric-body"><span className="ch-metric-label">{t('cb.localAccounts')}</span>
           <strong className="ch-metric-value">{statuses ? accounts : <span className="ch-skeleton" />}</strong></div></div>
-      <div className="checkin-control"><span className="status-dot" /><span>{auto?.running ? t('cb.checkinRunning') : auto?.ranToday ? t('cb.checkinDone') : t('cb.autoCheckin')}</span>
-        <button type="button" role="switch" aria-label={t('cb.autoCheckin')} aria-checked={auto?.enabled === true}
-          className={`ui-switch ${auto?.enabled ? 'on' : ''}`} disabled={!auto || busy} onClick={() => {
-            setBusy(true)
-            void rpc('usage.autoCheckin', { enabled: !auto?.enabled }).then(value => { if (mounted.current) setAuto(value.autoCheckin) })
-              .catch(failure => { if (mounted.current) setError(failure.message) }).finally(() => { if (mounted.current) setBusy(false) })
-          }}><span /></button>
-      </div>
+      {(() => {
+        const autoChannels = Array.isArray(auto?.channels) ? auto.channels : []
+        const hasIssues = /失败|受限|出错/.test(auto?.lastResult ?? '') || autoChannels.some(c => /失败|受限|出错/.test(c.text))
+        const hasSuccess = autoChannels.some(c => /领取成功|今天已领|\+\d/.test(c.text))
+        const label = auto?.running ? t('cb.checkinRunning')
+          : auto?.ranToday ? (hasIssues ? t('cb.checkinDoneIssues') : t('cb.checkinDone'))
+            : hasSuccess ? t('cb.checkinPartial') : t('cb.autoCheckin')
+        const tip = [auto?.lastResult, ...autoChannels.map(c => `${c.provider}: ${c.text}`)].filter(Boolean).join('\n') || undefined
+        return <div className="checkin-control" title={tip}><span className="status-dot" /><span>{label}</span>
+          <button type="button" role="switch" aria-label={t('cb.autoCheckin')} aria-checked={auto?.enabled === true}
+            className={`ui-switch ${auto?.enabled ? 'on' : ''}`} disabled={!auto || busy} onClick={() => {
+              setBusy(true)
+              void rpc('usage.autoCheckin', { enabled: !auto?.enabled }).then(value => { if (mounted.current) setAuto(value.autoCheckin) })
+                .catch(failure => { if (mounted.current) setError(failure.message) }).finally(() => { if (mounted.current) setBusy(false) })
+            }}><span /></button>
+        </div>
+      })()}
     </div>
     {error && <div className="channel-error" role="alert"><CircleAlert size={16} /><span>{error}</span><Button variant="ghost" onClick={() => { void reload() }}>{t('action.retry')}</Button></div>}
     {selectedProvider ? <div className="provider-detail" data-testid="provider-detail">

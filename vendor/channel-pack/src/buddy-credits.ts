@@ -143,6 +143,12 @@ export interface ClaimOutcomeCommon {
    * 已处理（见上方缺陷说明）。
    */
   coversToday?: boolean
+  /**
+   * 本次失败是否**不可重试**（账号级凭据 / 风控限制，如 401 / 403 / 11140 /
+   * RISK_BLOCKED）。置 `true` 时上层（`auto-checkin.ts`）把它当作「今日已结算」，
+   * 不再按未完成渠道反复重试；缺省（`undefined`）按可重试处理。
+   */
+  nonRetryable?: boolean
 }
 
 export type ClaimOutcome =
@@ -893,6 +899,7 @@ function buildHeartbeatFailure(status: number, rawBody: string, parsed: ParsedHe
     return {
       kind: 'failed',
       code: 401,
+      nonRetryable: true,
       message: fallbackText ? `凭据已失效（HTTP 401）：${fallbackText}` : '凭据已失效（HTTP 401），请重新登录',
     }
   }
@@ -902,12 +909,14 @@ function buildHeartbeatFailure(status: number, rawBody: string, parsed: ParsedHe
       return {
         kind: 'failed',
         code: 403,
+        nonRetryable: true,
         message: `账号触发风控限制（11140）：${fallbackText || '账号存在异常行为，已被限制使用'}`,
       }
     }
     return {
       kind: 'failed',
       code: 403,
+      nonRetryable: true,
       message: fallbackText
         ? `心跳请求被拒绝（HTTP 403${errCode ? `/${errCode}` : ''}）：${fallbackText}`
         : '凭据已失效或权限受限（HTTP 403），请重新登录',

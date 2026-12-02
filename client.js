@@ -785,8 +785,12 @@ window.__ModuleLoader__.load({
         'chan.auto.title': '每日自动签到',
         'chan.auto.running': '签到进行中…',
         'chan.auto.ran': '今日已自动签到',
+        'chan.auto.ranIssues': '今日已执行（含异常）',
+        'chan.auto.partial': '今日部分已签（待重试）',
         'chan.auto.off': '今日尚未签到',
         'chan.auto.last': '上次结果：{result}',
+        'chan.auto.details': '各渠道明细 ({n})',
+        'chan.auto.hideDetails': '收起明细',
         'nav.tab.aggregate': '聚合渠道',
         'nav.tab.workspace': '模型工作台（magpie）',
         'engine.start': '打开工作台',
@@ -1842,8 +1846,12 @@ window.__ModuleLoader__.load({
         'chan.auto.title': 'Daily auto check-in',
         'chan.auto.running': 'Check-in running…',
         'chan.auto.ran': 'Checked in today',
+        'chan.auto.ranIssues': 'Checked in today (with issues)',
+        'chan.auto.partial': 'Partially checked in',
         'chan.auto.off': 'Not checked in today',
         'chan.auto.last': 'Last result: {result}',
+        'chan.auto.details': 'Channel details ({n})',
+        'chan.auto.hideDetails': 'Hide details',
         'nav.tab.aggregate': 'Aggregate',
         'nav.tab.workspace': 'Model workspace (magpie)',
         'engine.start': 'Open workspace',
@@ -6538,6 +6546,7 @@ window.__ModuleLoader__.load({
       // The pack runs a daily auto check-in engine across the credit channels;
       // this page is where it is switched and watched (usage.autoCheckin).
       const [auto, setAuto] = useState(undefined)
+      const [autoOpen, setAutoOpen] = useState(false)
       const loadAuto = useCallback(async () => {
         if (!available) return
         try { const value = await rpc('usage.autoCheckin', {}, 30_000); setAuto(value?.autoCheckin ?? null) } catch { setAuto(null) }
@@ -6634,11 +6643,39 @@ window.__ModuleLoader__.load({
               h(Pill, { strong: true, tone: ready ? 'ok' : failed ? 'err' : 'warn' },
                 ready ? `${connected}/${CHANNEL_PROVIDERS.length} ${t('chan.state.on')}` : t('chan.state.off')),
               h(Pill, null, `${t('chan.meta.accounts')} ${statuses === undefined ? '—' : CHANNEL_PROVIDERS.reduce((sum, row) => sum + (statuses[row.id]?.accounts?.enabled ?? 0), 0)}`))),
-          auto == null ? null : h('div', { className: 'ofm_row' },
-            h(Switch, { checked: auto.enabled === true, label: t('chan.auto.title'), onChange: () => void toggleAuto() }),
-            h(Pill, { tone: auto.running === true ? 'warn' : auto.ranToday === true ? 'ok' : '' },
-              auto.running === true ? t('chan.auto.running') : auto.ranToday === true ? t('chan.auto.ran') : t('chan.auto.off')),
-            typeof auto.lastResult === 'string' && auto.lastResult !== '' ? h('span', { className: 'ofm_note', title: auto.lastResult }, t('chan.auto.last').replace('{result}', auto.lastResult.length > 60 ? `${auto.lastResult.slice(0, 60)}…` : auto.lastResult)) : null),
+          auto == null ? null : (() => {
+            const autoChannels = Array.isArray(auto.channels) ? auto.channels : []
+            const hasIssues = /失败|受限|出错/.test(auto.lastResult ?? '') || autoChannels.some(c => /失败|受限|出错/.test(c?.text ?? ''))
+            const hasSuccess = autoChannels.some(c => /领取成功|今天已领|\+\d/.test(c?.text ?? ''))
+            const autoTone = auto.running === true ? 'warn'
+              : auto.ranToday === true ? (hasIssues ? 'warn' : 'ok')
+                : hasSuccess ? 'warn' : ''
+            const autoLabel = auto.running === true ? t('chan.auto.running')
+              : auto.ranToday === true ? (hasIssues ? t('chan.auto.ranIssues') : t('chan.auto.ran'))
+                : hasSuccess ? t('chan.auto.partial') : t('chan.auto.off')
+            return h(Fragment, null,
+              h('div', { className: 'ofm_row' },
+                h(Switch, { checked: auto.enabled === true, label: t('chan.auto.title'), onChange: () => void toggleAuto() }),
+                h(Pill, { tone: autoTone }, autoLabel),
+                typeof auto.lastResult === 'string' && auto.lastResult !== ''
+                  ? h('span', { className: 'ofm_note', title: auto.lastResult }, t('chan.auto.last').replace('{result}', auto.lastResult))
+                  : null,
+                autoChannels.length > 0
+                  ? h(Button, { kind: 'ghost', onClick: () => setAutoOpen(open => !open) },
+                    autoOpen ? t('chan.auto.hideDetails') : t('chan.auto.details').replace('{n}', String(autoChannels.length)))
+                  : null),
+              autoOpen && autoChannels.length > 0
+                ? h('div', { className: 'ofm_row' }, autoChannels.map(entry => {
+                  const providerInfo = CHANNEL_PROVIDERS.find(p => p.id === entry.provider)
+                  const providerName = providerInfo ? channelDisplay(providerInfo, t).name : entry.provider
+                  const text = String(entry.text ?? '')
+                  const tone = /失败|受限|出错/.test(text) ? 'err'
+                    : /领取成功|今天已领|\+\d/.test(text) ? 'ok'
+                      : /未开启/.test(text) ? 'warn' : ''
+                  return h(Pill, { key: entry.provider, tone }, `${providerName} · ${text}`)
+                }))
+                : null)
+          })(),
           h(ChannelBackupTools, { t, rpc, enabled: available && ready, onChanged })),
         failed ? h('div', { className: 'ofm_callout ofm_error' },
           h('div', null, t('chan.pack.failed').replace('{reason}', pack.error ?? ''), h('div', { className: 'ofm_note' }, t('chan.pack.hint')))) : null,

@@ -436,6 +436,7 @@ export function computeClaimSummary(outcomes: readonly ClaimOutcome[]): RpcCredi
     claimed: 0, totalCredit: 0, alreadyClaimed: 0, inactive: 0, failed: 0, coversToday: 0,
     totalByUnit: { token: 0, credit: 0 },
   }
+  let nonRetryableFailed = 0
   for (const outcome of outcomes) {
     switch (outcome.kind) {
       case 'claimed':
@@ -454,9 +455,11 @@ export function computeClaimSummary(outcomes: readonly ClaimOutcome[]): RpcCredi
         break
       case 'inactive':
         summary.inactive += 1
+        if (outcome.coversToday !== false) summary.coversToday += 1
         break
       case 'failed':
         summary.failed += 1
+        if (outcome.nonRetryable === true) nonRetryableFailed += 1
         break
       default: {
         // 编译期穷尽性检查：ClaimOutcome 未来新增 kind 时此处会报错，
@@ -470,7 +473,7 @@ export function computeClaimSummary(outcomes: readonly ClaimOutcome[]): RpcCredi
       }
     }
   }
-  return summary
+  return nonRetryableFailed > 0 ? { ...summary, nonRetryableFailed } : summary
 }
 
 /**
@@ -606,6 +609,9 @@ export async function collectClaimResults<TCredential = unknown, TProduct = unkn
       }
     }
     outcomes.push(outcome)
+    if (outcome.kind === 'failed') {
+      deps.warn?.(`[channel-pack] 账号签到/激活失败 (${entry.provider} / ${entry.nickname || entry.id}): ${outcome.message}`)
+    }
     results.push({ accountId: entry.id, nickname: entry.nickname, outcome })
   }
   return { results, summary: computeClaimSummary(outcomes) }
@@ -2706,6 +2712,9 @@ function registerChannelPackEndpoints(
               continue
             }
             const outcome = await loomy.claimDailyQuota(credential)
+            if (outcome.kind === 'failed') {
+              ctx.logger?.warn?.(`[channel-pack] 账号签到/激活失败 (${account.provider} / ${account.nickname || account.id}): ${outcome.message}`)
+            }
             values.push({ accountId: account.id, nickname: account.nickname, outcome })
           }
           return {
@@ -2825,6 +2834,9 @@ function registerChannelPackEndpoints(
             // ⚠ 一个账号可能有多条 outcome（多个 plan）——
             // `RpcCreditsClaimAccountResult` 只装一条，故逐条展开。
             for (const outcome of accountOutcomes) {
+              if (outcome.kind === 'failed') {
+                ctx.logger?.warn?.(`[channel-pack] 账号签到/激活失败 (${account.provider} / ${account.nickname || account.id}): ${outcome.message}`)
+              }
               results.push({ accountId: account.id, nickname: account.nickname, outcome })
               outcomes.push(outcome)
             }
