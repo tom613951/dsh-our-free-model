@@ -456,6 +456,31 @@ label.settings-field { cursor: pointer; }
   white-space: nowrap;
 }
 .checkin-control .status-dot { animation: none; }
+.checkin-summary-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: -8px 0 14px;
+  padding: 10px 14px;
+  border: 1px solid var(--line-1);
+  border-radius: var(--r-md);
+  background: var(--bg-1);
+  font-size: 11.5px;
+  color: var(--fg-1);
+}
+.checkin-summary-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.checkin-summary-text { line-height: 1.5; overflow-wrap: anywhere; }
+.checkin-channel-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
 
 /* 供应商卡片 */
 .provider-grid {

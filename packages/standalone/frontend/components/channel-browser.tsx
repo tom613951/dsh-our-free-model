@@ -18,6 +18,7 @@ export function ChannelBrowser({ rpc, summary }: { rpc: Rpc; summary: Summary & 
   const [filter, setFilter] = useState('all')
   const [selected, select] = useState<string>()
   const [auto, setAuto] = useState<{ enabled: boolean; running?: boolean; ranToday?: boolean; lastResult?: string; channels?: Array<{ provider: string; text: string }> }>()
+  const [autoOpen, setAutoOpen] = useState(false)
   const [busy, setBusy] = useState(false)
   const mounted = useRef(false)
   const sequence = useRef(0)
@@ -54,6 +55,12 @@ export function ChannelBrowser({ rpc, summary }: { rpc: Rpc; summary: Summary & 
     summary.reload?.()
   }, [reload, summary.reload])
   const onError = useCallback((_provider: unknown, failure: Error) => { if (mounted.current) setError(failure.message) }, [])
+  const autoChannels = Array.isArray(auto?.channels) ? auto.channels : []
+  const autoHasIssues = /失败|受限|出错/.test(auto?.lastResult ?? '') || autoChannels.some(c => /失败|受限|出错/.test(c.text))
+  const autoHasSuccess = autoChannels.some(c => /领取成功|今天已领|\+\d/.test(c.text))
+  const autoLabel = auto?.running ? t('cb.checkinRunning')
+    : auto?.ranToday ? (autoHasIssues ? t('cb.checkinDoneIssues') : t('cb.checkinDone'))
+      : autoHasSuccess ? t('cb.checkinPartial') : t('cb.autoCheckin')
   const isConnected = (provider: { id: string }) => (statuses?.[provider.id]?.accounts?.enabled ?? 0) > 0 && !statuses?.[provider.id]?.closed
   const connected = providers.filter(isConnected).length
   const accounts = Object.values(statuses ?? {}).reduce((sum, row) => sum + (row.accounts?.total ?? 0), 0)
@@ -79,24 +86,32 @@ export function ChannelBrowser({ rpc, summary }: { rpc: Rpc; summary: Summary & 
       <div className="ch-metric"><span className="ch-metric-icon"><ShieldCheck size={16} /></span>
         <div className="ch-metric-body"><span className="ch-metric-label">{t('cb.localAccounts')}</span>
           <strong className="ch-metric-value">{statuses ? accounts : <span className="ch-skeleton" />}</strong></div></div>
-      {(() => {
-        const autoChannels = Array.isArray(auto?.channels) ? auto.channels : []
-        const hasIssues = /失败|受限|出错/.test(auto?.lastResult ?? '') || autoChannels.some(c => /失败|受限|出错/.test(c.text))
-        const hasSuccess = autoChannels.some(c => /领取成功|今天已领|\+\d/.test(c.text))
-        const label = auto?.running ? t('cb.checkinRunning')
-          : auto?.ranToday ? (hasIssues ? t('cb.checkinDoneIssues') : t('cb.checkinDone'))
-            : hasSuccess ? t('cb.checkinPartial') : t('cb.autoCheckin')
-        const tip = [auto?.lastResult, ...autoChannels.map(c => `${c.provider}: ${c.text}`)].filter(Boolean).join('\n') || undefined
-        return <div className="checkin-control" title={tip}><span className="status-dot" /><span>{label}</span>
-          <button type="button" role="switch" aria-label={t('cb.autoCheckin')} aria-checked={auto?.enabled === true}
-            className={`ui-switch ${auto?.enabled ? 'on' : ''}`} disabled={!auto || busy} onClick={() => {
-              setBusy(true)
-              void rpc('usage.autoCheckin', { enabled: !auto?.enabled }).then(value => { if (mounted.current) setAuto(value.autoCheckin) })
-                .catch(failure => { if (mounted.current) setError(failure.message) }).finally(() => { if (mounted.current) setBusy(false) })
-            }}><span /></button>
-        </div>
-      })()}
+      <div className="checkin-control"><span className="status-dot" /><span>{autoLabel}</span>
+        <button type="button" role="switch" aria-label={t('cb.autoCheckin')} aria-checked={auto?.enabled === true}
+          className={`ui-switch ${auto?.enabled ? 'on' : ''}`} disabled={!auto || busy} onClick={() => {
+            setBusy(true)
+            void rpc('usage.autoCheckin', { enabled: !auto?.enabled }).then(value => { if (mounted.current) setAuto(value.autoCheckin) })
+              .catch(failure => { if (mounted.current) setError(failure.message) }).finally(() => { if (mounted.current) setBusy(false) })
+          }}><span /></button>
+      </div>
     </div>
+    {auto && (auto.lastResult || autoChannels.length > 0) && <div className="checkin-summary-bar" role="status">
+      <div className="checkin-summary-head">
+        {auto.lastResult && <span className="checkin-summary-text">{t.format('cb.checkinLast', { result: auto.lastResult })}</span>}
+        {autoChannels.length > 0 && <Button variant="ghost" onClick={() => setAutoOpen(open => !open)}>
+          {autoOpen ? t('cb.checkinHideDetails') : t.format('cb.checkinDetails', { n: autoChannels.length })}
+        </Button>}
+      </div>
+      {autoOpen && autoChannels.length > 0 && <div className="checkin-channel-list">
+        {autoChannels.map(entry => {
+          const info = providers.find(row => row.id === entry.provider)
+          const name = info ? providerText(info, 'name') : entry.provider
+          const tone = /失败|受限|出错|未开启/.test(entry.text) ? 'warning'
+            : /领取成功|今天已领|\+\d/.test(entry.text) ? 'success' : 'neutral'
+          return <Badge key={entry.provider} tone={tone} dot>{`${name} · ${entry.text}`}</Badge>
+        })}
+      </div>}
+    </div>}
     {error && <div className="channel-error" role="alert"><CircleAlert size={16} /><span>{error}</span><Button variant="ghost" onClick={() => { void reload() }}>{t('action.retry')}</Button></div>}
     {selectedProvider ? <div className="provider-detail" data-testid="provider-detail">
       <div className="provider-detail-top"><Button variant="outline" onClick={() => select(undefined)}><ArrowLeft size={15} />{t('cb.backToAll')}</Button>
