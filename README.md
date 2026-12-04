@@ -4,7 +4,7 @@
 # dsh-our-free-model
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-263146?style=flat-square)](LICENSE)
-![Version](https://img.shields.io/badge/version-2.9.2-2f6f4f?style=flat-square)
+![Version](https://img.shields.io/badge/version-2.9.3-2f6f4f?style=flat-square)
 ![Upstream](https://img.shields.io/badge/upstream-Ebony--Vinyl%2Fdsh--our--free--model-4b6fff?style=flat-square)
 
 面向 **DeepSeek Harness（DSH / DSH NEXT）** 与独立本地运行时的多模型聚合及通道接入插件。  
@@ -16,7 +16,7 @@
 
 ## 仓库定位与分支说明
 
-- **维护仓库**：[tom613951/dsh-our-free-model](https://github.com/tom613951/dsh-our-free-model)（当前版本 `2.9.2`，基于上游提交 `2a4581a`）
+- **维护仓库**：[tom613951/dsh-our-free-model](https://github.com/tom613951/dsh-our-free-model)（当前版本 `2.9.3`，基于上游提交 `38e70ee`）
 - **运行形态**：
   - **DSH 插件宿主**（`index.js` / `client.js`）：作为 Cordis 插件挂载至 `dsh` / `DSH NEXT`，无需修改宿主内核即可暴露模型适配器与控制面板（`/api/our-free-model/*`）。
   - **独立本地服务**（`packages/standalone`）：可脱离 DSH 独立运行，提供兼容 OpenAI Chat Completions、OpenAI Responses 与 Anthropic Messages 的本地 HTTP 网关及独立管理后台。
