@@ -55,11 +55,13 @@ const suites = [
   ['stat-bucket-ui', 'stat-bucket-ui-test.mjs', []],
   ['free-pool', 'free-pool-test.mjs', []],
   ['updater', 'updater-test.mjs', []],
+  ['update-cadence', 'update-cadence-test.mjs', []],
   ['upgrade-ui', 'upgrade-ui-test.mjs', []],
   ['reload', 'reload-test.mjs', []],
   ['reload-notice', 'reload-notice-test.mjs', []],
   ['forward', 'forward-test.mjs', []],
   ['gemini-gateway', 'gemini-gateway-test.mjs', []],
+  ['gemini-adapter', 'gemini-adapter-test.mjs', []],
   ['private-file', 'private-file-permissions-test.mjs', []],
   ['subscriptions', 'subscriptions-test.mjs', []],
   ['subscription-completion', 'subscription-completion-test.mjs', []],
@@ -79,7 +81,10 @@ const suites = [
   ['turn-accounting', 'turn-accounting-test.mjs', []],
   ['chan-relay', 'chan-relay-test.mjs', []],
   ['channel-pack', 'channel-pack-test.mjs', []],
+  ['channel-pack-loader', 'channel-pack-loader-test.mjs', []],
   ['channel-pack-gate', 'channel-pack-gate-test.mjs', []],
+  ['channel-queue-admission', 'channel-queue-admission-test.mjs', []],
+  ['minimax-tool-name', 'minimax-tool-name-test.mjs', []],
   ['auto-checkin-tick', 'auto-checkin-tick-test.mjs', []],
   ['channel-source', 'channel-pack-test.mjs', ['--source', '--channels-only']],
   ['channel-network', 'channel-network-test.mjs', []],
@@ -161,6 +166,7 @@ const suites = [
   ['eac-login', 'eac-login-test.mjs', []],
   ['eac-runtime-metadata', 'eac-runtime-metadata-test.mjs', []],
   ['catalog-metadata', 'catalog-metadata-test.mjs', []],
+  ['eac-model-catalog', 'eac-model-catalog-test.mjs', []],
   ['kilo', 'kilo-test.mjs', []],
   ['offline', 'offline-test.mjs', []],
   // The aggregated feature set: the token savers ported from the upstream
@@ -187,6 +193,7 @@ const suites = [
   ['gateway-source', 'gateway-source-test.mjs', []],
   ['gateway-disconnect', 'gateway-disconnect-test.mjs', []],
   ['standalone-nav', 'standalone-nav-test.mjs', []],
+  ['headroom', 'headroom-test.mjs', []],
 ].filter(([name]) => (mode === 'contributor' ? !['manifest', 'release'].includes(name)
   : mode === 'release' ? releaseSuites.has(name) : true)
   && (only === null || name.startsWith(only)))

@@ -280,7 +280,7 @@ export interface QoderProduct {
    */
   imageMaxBytes?: number
   /**
-   * 模型列表不可用时的兜底模型目录（本插件不发远端请求，恒用它）。
+   * 模型列表不可用时的兜底模型目录；实时目录由 qoder-catalog.ts 拉取。
    *
    * ⚠️ **只有模型列表需要 WASM 签名**，不要据此推断其它端点：
    * 推理（`model/v1/chat/completions`）、用户信息（`api/v1/userinfo`）、
@@ -293,26 +293,39 @@ export interface QoderProduct {
   catalogSnapshotDate: string
 }
 
+export type QoderCatalogInfo = RpcModelCatalogInfo
+
 /**
  * 目录的来源元信息。
  *
- * - 传 `liveState`（= 本次运行真的拿到了远端目录）→ `remote` / `pricing: 'live'`；
- * - 否则 → 编译期快照 `static-snapshot` / `reference-only`。
- *
- * ⚠️ 两种情况都 `refreshSupported: true`：探测能力已经接通（WASM
- * `qodercontext_prepareRequest` + `/algo/api/v2/model/list`），界面可以给
- * 「刷新模型」按钮；`static-snapshot` 只表示**这次**没拿到实时数据。
+ * 未接入实时刷新时默认返回 `refreshSupported: false`（与 `refreshUnavailableReason`），
+ * 接通了 `fetchRemoteModels` 的适配器可传入 `{ refreshSupported: true }`。
  */
 export function qoderCatalogInfo(
   product: QoderProduct,
-  liveState?: { fetchedAt: number },
-): RpcModelCatalogInfo {
-  if (liveState !== undefined && Number.isFinite(liveState.fetchedAt)) {
-    return { source: 'remote', fetchedAt: liveState.fetchedAt, pricing: 'live', refreshSupported: true }
+  options?: { refreshSupported?: boolean },
+): QoderCatalogInfo {
+  if (options?.refreshSupported === true) {
+    return {
+      source: 'static-snapshot',
+      snapshotDate: product.catalogSnapshotDate,
+      pricing: 'reference-only',
+      refreshSupported: true,
+    }
   }
   return {
     source: 'static-snapshot',
     snapshotDate: product.catalogSnapshotDate,
+    pricing: 'reference-only',
+    refreshSupported: false,
+    refreshUnavailableReason: 'missing-authorized-catalog-contract',
+  }
+}
+
+export function qoderLiveCatalogInfo(refreshedAt: string): QoderCatalogInfo {
+  return {
+    source: 'live',
+    refreshedAt,
     pricing: 'reference-only',
     refreshSupported: true,
   }

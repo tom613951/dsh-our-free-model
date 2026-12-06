@@ -28,11 +28,19 @@ import { LlmAdapter, LlmError, ReasoningEffortId } from '@deepseek-ai/dsh-llm'
 import type { GenerateOptions, LlmModelInfo, LlmProviderInfo, LlmResolvedModelInfo, StreamChunk } from '@deepseek-ai/dsh-llm'
 import { randomUUID } from 'node:crypto'
 import { AccountPool, providerCatalogVisible } from './account-pool.js'
-import { RemoteCatalogGate } from './remote-catalog-gate.js'
 import { isQoderExpired, type QoderCredential } from './qoder.js'
 import { QoderEncryptedInfer, type QoderInferMessage, type QoderInferRequest, type QoderInferTool, type QoderInferToolCall } from './qoder-wasm.js'
 import { unwrapQoderEnvelopeStream } from './qoder-envelope.js'
-import { QODER, qoderCatalogInfo, type QoderFallbackModel, type QoderModelPromotion, type QoderProduct } from './qoder-product.js'
+import {
+  QODER,
+  qoderCatalogInfo,
+  qoderLiveCatalogInfo,
+  type QoderCatalogInfo,
+  type QoderFallbackModel,
+  type QoderModelPromotion,
+  type QoderProduct,
+} from './qoder-product.js'
+import { fetchQoderLiveCatalog } from './qoder-catalog.js'
 import { reasoningRankOf } from './reasoning-ladder.js'
 import { projectRequestImage, type ImageRequestTarget } from './image-budget.js'
 import {
@@ -63,12 +71,15 @@ import {
   queueDelayMs,
   type QueueInfo,
 } from './model-queue.js'
+import { retryAfterMsFromResponse } from './retry-after.js'
 
 /**
  * 本模块内使用的别名（`export { … as …
  * }` **不会**在模块内建立可用的名字 —— 那只对导入方生效）。
  */
 type QoderQueueInfo = QueueInfo
+const QODER_CATALOG_TTL_MS = 30 * 60_000
+const QODER_CATALOG_RETRY_MS = 60_000
 const parseQoderQueueError = parseQueueError
 const qoderQueueDelayMs = queueDelayMs
 
@@ -510,6 +521,7 @@ export interface QoderAdapterOptions {
   onQueueAccountSwitch?: () => void
   /** 排队换号失败时供宿主记录诊断日志。 */
   onQueueRotationFailure?: (reason: unknown) => void
+  onQueueWait?: (state: { provider: string; model: string; attempt: number; retryAfterMs: number; queueInfo: Readonly<Record<string, unknown>> }) => void
   /** 注入时钟，仅用于让超时/排队边界测试不必真实等待。 */
   now?: () => number
   /**
@@ -529,7 +541,7 @@ export interface QoderAdapterOptions {
   /**
    * 注入的休眠实现（**测试用**）。
    *
-   * 排队重试要真等（最长 10s × 180 次），单测不能真睡 —— 注入后即可断言
+   * 排队重试要真等（单次最多 90s，另受总预算约束），单测不能真睡 —— 注入后即可断言
    * 「等了几次、每次多久」，并在毫秒级完成。
    */
   sleep?: (ms: number, signal?: AbortSignal) => Promise<void>
@@ -550,11 +562,9 @@ export class QoderAdapter extends LlmAdapter {
   private remoteIndex: ReadonlyMap<string, QoderFallbackModel> | undefined
   /** 实时目录的采集时刻（毫秒）；同时是「是否 live」的判据。 */
   private remoteFetchedAt: number | undefined
-  /**
-   * 目录加载闸门：并发去重 + 失败/空结果冷却。
-   * 依据见 `src/remote-catalog-gate.ts`（首屏「加载模型巨长」的实测归因）。
-   */
-  private readonly catalogGate = new RemoteCatalogGate()
+  private catalogRefresh: Promise<void> | undefined
+  private catalogAttemptedAt = 0
+  private catalogRecoverable = true
 
   constructor(private readonly options: QoderAdapterOptions) {
     super()
@@ -575,7 +585,8 @@ export class QoderAdapter extends LlmAdapter {
     this.remoteModels = undefined
     this.remoteIndex = undefined
     this.remoteFetchedAt = undefined
-    this.catalogGate.reset()
+    this.catalogAttemptedAt = 0
+    this.catalogRecoverable = true
   }
 
   /**
@@ -589,35 +600,72 @@ export class QoderAdapter extends LlmAdapter {
     return this.remoteModels !== undefined
   }
 
+  private catalogTtlMs(): number {
+    const envRaw = process.env.DSH_QODER_CATALOG_TTL_MS
+    const parsed = envRaw !== undefined && envRaw.trim().length > 0 ? Number(envRaw) : Number.NaN
+    if (Number.isFinite(parsed) && parsed >= 0) return parsed
+    return this.options.remoteCatalogTtlMs
+      ?? (this.options.fetchRemoteModels !== undefined ? QODER_REMOTE_CATALOG_TTL_MS : QODER_CATALOG_TTL_MS)
+  }
+
   /**
    * 懒加载实时目录：TTL 内直接用缓存，过期才重探。
-   *
-   * 闸门挡两件事（见 `remote-catalog-gate.ts`）：`listModels` / `resolveModel` /
-   * `stream` 会被 DSH **并发**调用（一次拉取 × 每个模型），以及失败后的冷却。
    */
   private async ensureRemoteModels(): Promise<void> {
-    const fetchRemote = this.options.fetchRemoteModels
-    if (fetchRemote === undefined) return
-    const ttl = this.options.remoteCatalogTtlMs ?? QODER_REMOTE_CATALOG_TTL_MS
+    const now = this.now()
     if (this.remoteModels !== undefined
       && this.remoteFetchedAt !== undefined
-      && this.now() - this.remoteFetchedAt < ttl) return
-    await this.catalogGate.run(async () => {
-      const models = await fetchRemote()
-      if (models.length === 0) return false
-      this.remoteModels = models
-      this.remoteIndex = new Map(models.map((model) => [model.id, model]))
-      this.remoteFetchedAt = this.now()
-      return true
-    })
+      && now - this.remoteFetchedAt < this.catalogTtlMs()) return
+    const inflight = this.catalogRefresh
+    if (inflight !== undefined) {
+      await inflight
+      return
+    }
+    if (!this.catalogRecoverable && now - this.catalogAttemptedAt < QODER_CATALOG_RETRY_MS) return
+    this.catalogAttemptedAt = now
+    const task = (async (): Promise<void> => {
+      try {
+        if (this.options.fetchRemoteModels !== undefined) {
+          const models = await this.options.fetchRemoteModels()
+          if (models.length === 0) {
+            this.catalogRecoverable = false
+            return
+          }
+          this.remoteModels = models
+          this.remoteIndex = new Map(models.map((model) => [model.id, model]))
+          this.remoteFetchedAt = this.now()
+          this.catalogRecoverable = true
+          return
+        }
+        let credential = await this.options.resolveCredential(undefined)
+        if (credential !== undefined && credential.uid === undefined && this.options.resolveUid !== undefined) {
+          credential = await this.options.resolveUid(credential) ?? credential
+        }
+        const live = await fetchQoderLiveCatalog(credential, this.product, this.fetchImpl, () => this.now())
+        if (live === undefined) {
+          this.catalogRecoverable = false
+          return
+        }
+        this.remoteModels = live.models
+        this.remoteIndex = new Map(live.models.map((model) => [model.id, model]))
+        this.remoteFetchedAt = live.refreshedAt
+        this.catalogRecoverable = true
+      } catch {
+        this.catalogRecoverable = false
+      } finally {
+        if (this.catalogRefresh === task) this.catalogRefresh = undefined
+      }
+    })()
+    this.catalogRefresh = task
+    await task
   }
 
   /** 本次运行的目录来源元信息（`model.list` 播报给界面）。 */
-  catalogInfo() {
-    return qoderCatalogInfo(
-      this.product,
-      this.remoteFetchedAt === undefined ? undefined : { fetchedAt: this.remoteFetchedAt },
-    )
+  catalogInfo(): QoderCatalogInfo {
+    if (this.remoteFetchedAt === undefined) {
+      return qoderCatalogInfo(this.product, { refreshSupported: this.refreshSupported() })
+    }
+    return qoderLiveCatalogInfo(new Date(this.remoteFetchedAt).toISOString())
   }
 
   /**
@@ -708,7 +756,7 @@ export class QoderAdapter extends LlmAdapter {
     // ⚠️ 必须返回 `[]` 而**不能抛错**（抛错会被归入 catalog 的 `failures`，
     // 界面上反而多出一条 provider 报错）。
     if (!await providerCatalogVisible(this.options.accountPool, this.product.id)) return []
-    // 先预热实时目录（失败/空结果会被闸门冷却，界面继续用快照）。
+    // 先预热实时目录（失败/空结果会被冷却，界面继续用快照）。
     await this.ensureRemoteModels()
     // 用户在 Channel Pack 关闭的模型（黑名单制：不在表里即默认打开）。
     const disabled = this.options.accountPool?.disabledModelsFor(this.product.id)
@@ -739,6 +787,7 @@ export class QoderAdapter extends LlmAdapter {
    * 我们应该按照他的设置给出可设置的档位选择」）。
    */
   async resolveModel(provider: string, model: string, _signal?: AbortSignal): Promise<LlmResolvedModelInfo> {
+    await this.ensureRemoteModels()
     const entry = (this.remoteIndex ?? this.fallbackIndex).get(model)
     const live = this.liveCatalog
     const resolved: LlmResolvedModelInfo = {
@@ -775,8 +824,8 @@ export class QoderAdapter extends LlmAdapter {
 
   private catalogDescription(): string {
     if (this.liveCatalog) {
-      return 'Qoder 实时模型目录（本次会话从 /api/v2/model/list 探测）。'
-        + '模型、倍率与免费状态均为当前值；目录会按缓存周期自动刷新。'
+      return 'Qoder 实时模型目录（官方 models.list 接口）。'
+        + '倍率为该次目录下发时刻的参考值，仅供参考，不代表当前价格或实际扣费。'
     }
     return `Qoder 静态目录快照（${this.product.catalogSnapshotDate}）。`
       + '模型、倍率及免费状态可能已过期，仅供参考，不代表当前价格或实际扣费。'
@@ -1058,6 +1107,7 @@ export class QoderAdapter extends LlmAdapter {
         try { errorBody = JSON.parse(errorText) } catch { errorBody = undefined }
 
         if (queueInfo !== undefined) {
+          if (qoderQueueDelayMs(queueInfo) === undefined) queueInfo.retry_after_ms = retryAfterMsFromResponse(response.headers)
           await retryQueuedRequest(queueInfo)
           continue
         }
@@ -1133,7 +1183,9 @@ export class QoderAdapter extends LlmAdapter {
           if (error instanceof ModelQueuedError) {
             // 已向下游发出片段后不能重放排队请求，避免重复正文或工具调用。
             if (emittedAnyChunk) throw error
-            await retryQueuedRequest(queueInfoOf(error))
+            const queueInfo = { ...queueInfoOf(error) }
+            if (qoderQueueDelayMs(queueInfo) === undefined) queueInfo.retry_after_ms = retryAfterMsFromResponse(response.headers)
+            await retryQueuedRequest(queueInfo)
             queued = true
             break
           }
@@ -1302,7 +1354,11 @@ export class QoderAdapter extends LlmAdapter {
     // 服务端给出 0 时保留极短间隔，避免不同机器上出现无间隔的忙循环。
     const requestedWaitMs = Math.max(100, waitMs ?? 1_000)
     const remainingMs = Math.max(0, deadline - this.now())
-    await this.sleep(Math.min(requestedWaitMs, remainingMs), options.signal)
+    const delayMs = Math.min(requestedWaitMs, remainingMs)
+    try {
+      this.options.onQueueWait?.({ provider: this.product.id, model: options.model, attempt: attempts, retryAfterMs: delayMs, queueInfo: { ...queueInfo } })
+    } catch {}
+    await this.sleep(delayMs, options.signal)
     // ⚠️ 这次检查**不是**上一次的重复：它检测的是「**等待期间**被中止」。
     // `AbortSignal.aborted` 是随时间的可变状态，但 TS 会静态窄化成字面量
     // `false` 而报「无重叠」—— 故经**不透明函数**读取，避免静态收窄掩盖

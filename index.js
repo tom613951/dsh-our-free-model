@@ -58,6 +58,7 @@ import { buildComboCatalog, COMBO_STRATEGIES, isComboEntry, normalizeCombos, pru
 import { getProvider, listProviders } from './src/providers/index.js'
 import { addSavings, describeSavingsTotal, emptySavings, saverConfig, savingsPercent } from './src/token-saver.js'
 import { CAVEMAN_LEVELS, PONYTAIL_LEVELS } from './src/token-saver.js'
+import { probeHeadroom } from './src/token-saver/headroom.js'
 import { OPTIMIZATIONS } from './src/local-optimize.js'
 import { createModelRuntime, createRuntimeStores } from './src/core.js'
 import { createSubscriptions } from './src/subscriptions.js'
@@ -97,6 +98,29 @@ function readPackageVersion() {
 // Bind the version to this module generation. Re-registering cached old exports
 // after a failed reload must not pick up the new package.json still on disk.
 export const version = readPackageVersion()
+
+export async function loadChannelPack({
+  importPack = attempt => import(new URL(`./vendor/channel-pack/pack.js${attempt === 1 ? '' : `?ofm-retry=${attempt}`}`, import.meta.url)),
+  isStopped = () => false,
+  wait = delay => new Promise(resolve => setTimeout(resolve, delay)),
+} = {}) {
+  let failure
+  for (let attempt = 1; attempt <= 3; attempt += 1) {
+    if (isStopped()) return
+    try {
+      return await importPack(attempt)
+    } catch (error) {
+      failure = error
+      if (isStopped()) return
+      if (attempt < 3) await wait(150 * attempt)
+    }
+  }
+  const message = String(failure?.message ?? failure)
+  const missingHost = message.match(/Cannot find (?:package|module) ['"](@deepseek-ai\/[^/'"\s]+)/)?.[1]
+  throw new Error(`Channel pack import failed after 3 attempts${missingHost
+    ? `; missing host package "${missingHost}". Update or repair DeepSeek Harness.`
+    : `: ${message}`}`, { cause: failure })
+}
 
 /**
  * `llm` is what the plugin exists for, so it is the only hard requirement of the
@@ -501,7 +525,7 @@ export function apply(ctx, config) {
     dataDir,
     logger,
     hostVersion: packageVersion,
-    ...(nativeCandidateOptions ? { nativeHost: CANDIDATE_CAPABILITIES, nativeSnapshot: nativeCandidateOptions.snapshot } : {}),
+    ...(nativeCandidateOptions ? { nativeHost: CANDIDATE_CAPABILITIES, ...(nativeCandidateOptions.snapshot ? { nativeSnapshot: nativeCandidateOptions.snapshot } : {}) } : {}),
     onCatalogChanged: () => {
       if (disposed) return
       try { modelRuntime.syncExtensionCatalog() } catch { /* the runtime may not exist yet during boot */ }
@@ -514,13 +538,16 @@ export function apply(ctx, config) {
   const nativeCandidateReady = nativeCandidateOptions ? openCandidateHost({ directory: nativeCandidateOptions.dataDir, options: nativeCandidateOptions, extensions, ready: extensions.init(), hostVersion: packageVersion }) : undefined
   nativeCandidateReady?.then(async candidate => {
     if (nativeCandidateOptions.purpose !== 'product' || disposed) return
-    nativeModels = createNativeProductModels({ candidate, snapshot: nativeCandidateOptions.snapshot, stats: stores.stats, logger, onChanged: () => { if (!disposed) modelRuntime.syncAggregateCatalog() } })
+    // Scopes come from the live runtime, not a boot-time snapshot: installing or
+    // disabling a package through the store changes the provider set while the
+    // process is up, and the catalog has to follow.
+    nativeModels = createNativeProductModels({ candidate, scopesOf: () => candidate.providerScopes(), stats: stores.stats, logger, onChanged: () => { if (!disposed) modelRuntime.syncAggregateCatalog() } })
     await nativeModels.refresh()
   }).catch(error => logger.warn?.(`our-free-model: isolated native candidate unavailable (${error.code ?? 'CANDIDATE_FAILED'})`))
   extensionHookRuntime = extensions
   const accountChannelRuntime = createAccountChannelBridge(ctx.llm, () => {
     if (!disposed) modelRuntime.syncAggregateCatalog()
-  })
+  }, () => ctx.accountPool?.listAllAccounts?.() ?? [])
   const modelRuntime = createModelRuntime({
     ...stores,
     logger,
@@ -1193,7 +1220,7 @@ export function apply(ctx, config) {
     // load this plugin's free lane. `pack.js` is the bundled form of the
     // vendored tree (see scripts/build-channel-pack.mjs) — one file, so the
     // release manifest stays inside its file cap.
-    void import('./vendor/channel-pack/pack.js').then(pack => {
+    void loadChannelPack({ isStopped: () => stopped }).then(pack => {
       if (stopped) return
       pack.apply(scoped, {
         disableOpencode: true,
@@ -1205,7 +1232,7 @@ export function apply(ctx, config) {
     }).catch(error => {
       if (stopped) return
       channelPack = { state: 'failed', error: String(error?.message ?? error).slice(0, 300) }
-      logger.warn?.(`our-free-model: free-channel pack unavailable (${channelPack.error})`)
+      logger.error?.(`our-free-model: free-channel pack unavailable (${channelPack.error})`)
     })
   })
 
@@ -1364,9 +1391,29 @@ export function apply(ctx, config) {
             prompts.ponytail = level
           }
         }
+        let headroom
+        if (patch.headroom !== null && typeof patch.headroom === 'object') {
+          const previous = saverConfig({ tokenSaver: current }).headroom
+          headroom = { ...previous }
+          if (patch.headroom.enabled !== undefined) headroom.enabled = patch.headroom.enabled === true
+          if (patch.headroom.compressUserMessages !== undefined) headroom.compressUserMessages = patch.headroom.compressUserMessages === true
+          if (patch.headroom.url !== undefined) {
+            const url = String(patch.headroom.url ?? '').trim()
+            // An empty URL is legal — it is how the section is switched off —
+            // but anything set must be a URL this module would actually dial.
+            if (url !== '' && !/^https?:\/\//i.test(url)) throw httpError(400, 'the Headroom URL must be an http(s) address')
+            headroom.url = url.slice(0, 512)
+          }
+          if (patch.headroom.timeoutMs !== undefined) {
+            const timeout = Number(patch.headroom.timeoutMs)
+            if (!Number.isFinite(timeout) || timeout <= 0 || timeout > 60000) throw httpError(400, 'the Headroom timeout must be between 1 and 60000 ms')
+            headroom.timeoutMs = Math.trunc(timeout)
+          }
+        }
         settings.update({ tokenSaver: {
           ...current,
           prompts,
+          ...headroom === undefined ? {} : { headroom },
           ...patch.enabled === undefined ? {} : { enabled: patch.enabled === true },
           ...patch.rtk === undefined ? {} : { rtk: patch.rtk === true },
         } })
@@ -1398,7 +1445,7 @@ export function apply(ctx, config) {
     }),
     // The absorbed channel pack's liveness, for the 白嫖接入 page: the page
     // renders its channel grid from this bit plus the pack's own RPC.
-    channels: () => channelPack,
+    channels: () => ({ ...channelPack, ...accountChannelRuntime.state() }),
     chanRelay: {
       status: chanRelayStatus,
       apply: async patch => {
@@ -1518,6 +1565,7 @@ export function apply(ctx, config) {
         pushUpdate(true)
         return result
       },
+      reschedule: syncAutomaticUpdateCheck,
       apply: applyUpgrade,
     },
     hotReload: () => {
@@ -1724,11 +1772,7 @@ export function apply(ctx, config) {
   }
 
   if (!managed) {
-    every(() => {
-      void feed.poll()
-      const hours = settings.get().updateCheckHours ?? 6
-      if (hours > 0) void updater.check().then(() => pushUpdate(false)).catch(() => {})
-    }, () => positiveOr(settings.get().feedPollMinutes, 30, 5) * 60_000)
+    every(() => { void feed.poll() }, () => positiveOr(settings.get().feedPollMinutes, 30, 5) * 60_000)
   }
   // Automatic availability probing is disabled by owner policy. This loop only
   // refreshes the listing and reads the egress; the interval keeps its setting
@@ -1759,19 +1803,34 @@ export function apply(ctx, config) {
         egressWarned = true
       })
   }, 120_000)
-  // The first update check waits for the boot refresh to settle, then runs once
-  // even when the periodic poll is disabled (hours === 0 means opt out fully).
-  // Managed installs check nothing — the pack that installed them decides.
+  // The first update check waits for boot. Later checks follow their own
+  // interval, measured from the last automatic attempt.
+  const firstUpdateCheckAt = performance.now() + 40_000
+  let lastAutomaticUpdateCheckAt
+  let automaticUpdateTimer
+  function syncAutomaticUpdateCheck() {
+    clearTimeout(automaticUpdateTimer)
+    const hours = settings.get().updateCheckHours ?? 6
+    if (managed || disposed || Number(hours) <= 0) return
+    const dueAt = lastAutomaticUpdateCheckAt === undefined ? firstUpdateCheckAt
+      : lastAutomaticUpdateCheckAt + positiveOr(hours, 6) * 3_600_000
+    // Node turns delays above its limit into a one-millisecond timer.
+    const delay = Math.min(0x7fffffff, Math.max(1, dueAt - performance.now()))
+    automaticUpdateTimer = setTimeout(() => {
+      if (disposed) return
+      const now = performance.now()
+      if (now >= dueAt) {
+        lastAutomaticUpdateCheckAt = now
+        void updater.check().then(() => pushUpdate(false)).catch(() => {})
+      }
+      syncAutomaticUpdateCheck()
+    }, delay)
+    automaticUpdateTimer.unref?.()
+  }
   ctx.effect(() => {
-    if (managed) return
-    const first = setTimeout(() => {
-      const hours = settings.get().updateCheckHours ?? 6
-      if (hours <= 0) return
-      void updater.check().then(() => pushUpdate(false)).catch(() => {})
-    }, 40_000)
-    first.unref?.()
-    return () => clearTimeout(first)
-  }, 'our-free-model: first update check')
+    syncAutomaticUpdateCheck()
+    return () => clearTimeout(automaticUpdateTimer)
+  }, 'our-free-model: automatic update check')
 
   // Keep the module-level "notified" marker in sync with the stored one so a
   // reload does not re-toast the same version.
@@ -2116,6 +2175,17 @@ export function createApiRoutes(deps) {
         const body = await readJson(req)
         return send(200, { ok: true, tokenSaver: await deps.tokenSaver.set(body) })
       }
+      if (method === 'POST' && routePath === '/token-saver/headroom-test') {
+        const body = await readJson(req).catch(() => ({}))
+        // The URL to test is the one on the form, which may not be saved yet —
+        // testing the stored value here would answer a question the page is not
+        // asking. Fall back to the stored one when the body carries nothing.
+        const url = typeof body?.url === 'string' && body.url.trim() !== ''
+          ? body.url.trim()
+          : deps.settings.get().tokenSaver?.headroom?.url ?? ''
+        const result = await probeHeadroom(url, { timeoutMs: 5000 })
+        return send(200, result)
+      }
       // ── the five local answers ─────────────────────────────────────────────
       if (method === 'GET' && routePath === '/local-optimize') {
         return send(200, deps.localOptimize.get())
@@ -2355,6 +2425,7 @@ export function createApiRoutes(deps) {
           deps.settings.value = current
           return send(500, { error: 'could not persist settings' })
         }
+        if (next.updateCheckHours !== current.updateCheckHours) deps.update?.reschedule?.()
         if (Object.keys(visibility).length > 0) deps.onVisibilityChanged?.()
         await deps.syncForward()
         await deps.syncRelay()
@@ -2363,8 +2434,8 @@ export function createApiRoutes(deps) {
       }
       if (method === 'POST' && routePath === '/refresh') {
         // A listing refresh must not turn into a probe round; only /reprobe does.
-        await deps.refreshCatalog({ probe: false, force: true })
-        return send(200, { ok: true, ...buildSummary(deps) })
+        const { sources } = await deps.refreshCatalog({ probe: false, force: true, report: true }) ?? {}
+        return send(200, { ok: true, ...buildSummary(deps), sources })
       }
       if (method === 'POST' && routePath === '/reprobe') {
         // One probe, one model: the caller's pick, or the roster head. The
@@ -2437,7 +2508,9 @@ export function createApiRoutes(deps) {
         if (method === 'POST' && routePath === '/extensions/registry/refresh') {
           try {
             await extensions.refreshRegistry({ force: true })
-            return send(200, { ok: true, installed: extensions.listInstalled().filter(record => record.builtin !== true), registry: extensions.registryView() })
+            const status = await extensions.registryStatusSoon()
+            return send(200, { ok: true, installed: extensions.listInstalled().filter(record => record.builtin !== true),
+              registry: status.registry, registryError: status.error })
           } catch (error) {
             return send(502, { error: String(error?.message ?? error), installed: extensions.listInstalled().filter(record => record.builtin !== true) })
           }
@@ -2649,6 +2722,10 @@ function publicTokenSaver(section) {
     prompts: { caveman: config.caveman, ponytail: config.ponytail },
     cavemanLevels: CAVEMAN_LEVELS,
     ponytailLevels: PONYTAIL_LEVELS,
+    // The URL is not a credential in the key sense, but it is user input that
+    // can carry one in its path — so it is echoed as configured, and the probe
+    // route is what reports whether anything answers it.
+    headroom: config.headroom,
   }
 }
 
@@ -2977,6 +3054,7 @@ function buildSummary(deps) {
     // turn. Re-probed on each summary read (see `bunReady` above), so the pill
     // disappears as soon as the executable is installed.
     bun: bunReady,
+    catalogSyncedAt: deps.settings.get().catalogSyncedAt ?? 0,
     probedAt: snapshot.at ?? 0,
     announcementVersion: ANNOUNCEMENT_VERSION,
     disclaimerVersion: DISCLAIMER_VERSION,

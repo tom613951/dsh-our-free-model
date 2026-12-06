@@ -822,12 +822,10 @@ export interface RpcModelListResponse {
   /**
    * 目录来源（仅 Qoder 族播报）。
    *
-   * - `remote`：**本次运行**从 `/algo/api/v2/model/list` 实测拿到的实时目录
+   * - `live`：**本次运行**从 `/algo/api/v2/model/list` 实测拿到的实时目录
    *   （名称、倍率、思考档位、上下文档位都是当下的真值）；
    * - `static-snapshot`：编译期兜底快照（离线/未登录/探测失败时），
    *   价格只能按「采集日期的参考值」展示，**不能**当作当前价或当前免费承诺。
-   *
-   * 两者都 `refreshSupported: true` —— 探测能力已接通，界面可以给「刷新模型」。
    */
   catalog?: RpcModelCatalogInfo
 }
@@ -835,10 +833,10 @@ export interface RpcModelListResponse {
 /** 模型目录来源元信息（见 `RpcModelListResponse.catalog`）。 */
 export type RpcModelCatalogInfo =
   | {
-      source: 'remote'
-      /** 本次远端目录的采集时刻（毫秒时间戳）。 */
-      fetchedAt: number
-      pricing: 'live'
+      source: 'live'
+      /** 本次远端目录的采集时刻（ISO 时间字符串）。 */
+      refreshedAt: string
+      pricing: 'reference-only' | 'live'
       refreshSupported: true
     }
   | {
@@ -846,7 +844,8 @@ export type RpcModelCatalogInfo =
       /** 快照采集日期（不是页面刷新日期）。 */
       snapshotDate: string
       pricing: 'reference-only'
-      refreshSupported: true
+      refreshSupported: boolean
+      refreshUnavailableReason?: 'missing-authorized-catalog-contract'
     }
 
 /** RPC: 打开/关闭某个模型请求 */
@@ -943,7 +942,7 @@ export interface ProviderStatus {
   /** 模型计数：total 为**不套黑名单**的全量目录条数，disabled 为其中已关闭的条数。 */
   models: { total: number; disabled: number }
   /** 账号计数：enabled 为其中处于启用状态的条数。 */
-  accounts: { total: number; enabled: number }
+  accounts: { total: number; enabled: number; pending?: number }
   /**
    * 该供应商是否**已关闭**。
    *
@@ -1280,6 +1279,8 @@ export interface RpcBackupImportResponse {
  * `expiresAt`。该数字用于导入前提示「有 N 个自动恢复的账号将被覆盖」。
  */
 export interface RpcBackupStatusResponse {
+  /** This host validates and stages all writes before publishing a replacement. */
+  atomicImport: true
   /** 当前账号池的账号总数。 */
   accounts: number
   /** 缺 `expiresAt` 的账号条目数（疑似自动恢复产物）。 */

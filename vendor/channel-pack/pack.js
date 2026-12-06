@@ -31121,7 +31121,11 @@ import {
 import { ReasoningEffortId, ToolCallId } from "@deepseek-ai/dsh-llm";
 
 // vendor/channel-pack/src/account-pool.ts
+import { credentialRef as credentialRef2 } from "@deepseek-ai/dsh-credentials";
+
+// vendor/channel-pack/src/backup.ts
 import { credentialRef } from "@deepseek-ai/dsh-credentials";
+import { randomUUID } from "node:crypto";
 
 // vendor/channel-pack/src/channel-pack-store.ts
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
@@ -31443,6 +31447,175 @@ function createChannelPackStore(ctx) {
   return new FileStore(home, join(home, "channel-pack", "state.json"), ctx.logger);
 }
 
+// vendor/channel-pack/src/types.ts
+var BACKUP_FORMAT = "channel-pack/backup";
+var BACKUP_VERSION = 1;
+
+// vendor/channel-pack/src/backup.ts
+var BackupFormatError = class extends Error {
+};
+var BackupRecoveryError = class extends Error {
+};
+var BackupBusyError = class extends Error {
+};
+var BackupUnlinkedCredentialError = class extends Error {
+};
+var activeBackups = /* @__PURE__ */ new WeakSet();
+async function withBackupOperation(pool, apply2) {
+  if (activeBackups.has(pool)) throw new BackupBusyError("\u53E6\u4E00\u4E2A\u8D26\u53F7\u5907\u4EFD\u64CD\u4F5C\u6B63\u5728\u8FDB\u884C\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5");
+  activeBackups.add(pool);
+  try {
+    return await apply2();
+  } finally {
+    activeBackups.delete(pool);
+  }
+}
+var isBackupRecord = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+function validRef(value) {
+  if (typeof value !== "string" || value === "") return false;
+  try {
+    credentialRef(value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+async function exportBackup(pool, credentials) {
+  return withBackupOperation(pool, () => readBackup(pool, credentials));
+}
+async function readBackup(pool, credentials) {
+  const state = pool.getStateSnapshot();
+  const exported = {};
+  const warnings = [];
+  for (const entry of state.accounts) {
+    try {
+      const resolved = await credentials.resolve(credentialRef(entry.credentialRef));
+      if (resolved === void 0) {
+        warnings.push(`${entry.id}: \u51ED\u636E\u672A\u914D\u7F6E`);
+      } else {
+        exported[entry.credentialRef] = resolved.value;
+      }
+    } catch (error) {
+      warnings.push(`${entry.id}: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+  const locks = sanitizePermanentLocks(pool.permanentLocksSnapshot());
+  return {
+    payload: {
+      format: BACKUP_FORMAT,
+      version: BACKUP_VERSION,
+      exportedAt: (/* @__PURE__ */ new Date()).toISOString(),
+      credentials: exported,
+      accounts: state.accounts,
+      disabledModels: state.disabledModels,
+      // 权威表 + Loomy 兼容字段**同源**（老版本只读后者，缺了会看到
+      // 「锁定悄悄失效」，而失效的后果是真把永久积分烧掉了）。
+      permanentLocks: locks,
+      loomyPermanentLocked: locks.loomy === true
+    },
+    warnings
+  };
+}
+function assertBackupPayload(value) {
+  if (!isBackupRecord(value)) {
+    throw new BackupFormatError("\u5907\u4EFD\u5185\u5BB9\u4E0D\u662F\u5BF9\u8C61");
+  }
+  if (typeof value.format !== "string" || !/^[a-z][a-z0-9-]*\/backup$/i.test(value.format)) {
+    throw new BackupFormatError("\u4E0D\u662F\u53EF\u8BC6\u522B\u7684\u6E20\u9053\u8D26\u53F7\u5907\u4EFD");
+  }
+  if (value.version !== BACKUP_VERSION) {
+    throw new BackupFormatError(`\u4EC5\u652F\u6301 v${BACKUP_VERSION} \u7684\u6E20\u9053\u8D26\u53F7\u5907\u4EFD`);
+  }
+  if (typeof value.exportedAt !== "string") {
+    throw new BackupFormatError("\u5907\u4EFD\u7F3A\u5C11 exportedAt \u5B57\u6BB5");
+  }
+  if (!isBackupRecord(value.credentials) || Object.entries(value.credentials).some(([name2, data]) => !validRef(name2) || typeof data !== "string" || !data.trim())) {
+    throw new BackupFormatError("\u5907\u4EFD\u4E2D\u6709\u65E0\u6548\u7684\u51ED\u636E\u6761\u76EE");
+  }
+  if (!Array.isArray(value.accounts)) throw new BackupFormatError("\u5907\u4EFD\u7F3A\u5C11\u8D26\u53F7\u5217\u8868");
+  const ids = /* @__PURE__ */ new Set();
+  for (const [index, account] of value.accounts.entries()) {
+    if (!isBackupRecord(account) || typeof account.id !== "string" || !account.id.trim() || ids.has(account.id) || typeof account.provider !== "string" || !account.provider.trim() || !validRef(account.credentialRef) || ["enabled", "refreshable"].some((key) => account[key] !== void 0 && typeof account[key] !== "boolean") || ["nickname", "opencodeProxy"].some((key) => account[key] !== void 0 && typeof account[key] !== "string") || ["createdAt", "suspendedUntil"].some((key) => account[key] !== void 0 && !Number.isFinite(account[key])) || ["traeCheckinDeviceGeneration", "opencodeFingerprintGeneration"].some((key) => account[key] !== void 0 && !Number.isSafeInteger(account[key])) || account.expiresAt != null && !Number.isFinite(account.expiresAt) || account.modelRateLimits !== void 0 && (!isBackupRecord(account.modelRateLimits) || !Object.values(account.modelRateLimits).every(Number.isFinite))) {
+      throw new BackupFormatError(`\u5907\u4EFD\u4E2D\u7684\u7B2C ${index + 1} \u4E2A\u8D26\u53F7\u65E0\u6548\u6216\u91CD\u590D`);
+    }
+    ids.add(account.id);
+  }
+  const flags = (item) => isBackupRecord(item) && Object.values(item).every((flag) => typeof flag === "boolean");
+  if (!isBackupRecord(value.disabledModels) || !Object.values(value.disabledModels).every(flags)) {
+    throw new BackupFormatError("\u5907\u4EFD\u4E2D\u7684\u6A21\u578B\u7981\u7528\u8BBE\u7F6E\u65E0\u6548");
+  }
+  if (value.permanentLocks !== void 0 && !flags(value.permanentLocks) || value.loomyPermanentLocked !== void 0 && typeof value.loomyPermanentLocked !== "boolean") {
+    throw new BackupFormatError("\u5907\u4EFD\u4E2D\u7684\u6C38\u4E45\u79EF\u5206\u9501\u5B9A\u8BBE\u7F6E\u65E0\u6548");
+  }
+}
+function locksFromPayload(payload) {
+  if (payload.permanentLocks !== void 0) {
+    const locks = sanitizePermanentLocks(payload.permanentLocks);
+    if (locks.loomy === void 0 && payload.loomyPermanentLocked === true) locks.loomy = true;
+    return locks;
+  }
+  if (typeof payload.loomyPermanentLocked === "boolean") {
+    return payload.loomyPermanentLocked ? { loomy: true } : {};
+  }
+  return void 0;
+}
+async function importBackup(credentials, pool, raw) {
+  assertBackupPayload(raw);
+  const accounts = sanitizeAccounts(raw.accounts);
+  const disabled = sanitizeDisabledModels(raw.disabledModels);
+  const locks = locksFromPayload(raw);
+  const linked = new Set(accounts.map((account) => account.credentialRef));
+  const entries = Object.entries(raw.credentials);
+  const now = Date.now();
+  const expiredAccounts = accounts.filter(
+    (entry) => typeof entry.expiresAt === "number" && Number.isFinite(entry.expiresAt) && entry.expiresAt <= now
+  ).length;
+  const missingCredentials = accounts.filter((entry) => !Object.hasOwn(raw.credentials, entry.credentialRef)).length;
+  const apply2 = async () => {
+    const refs = /* @__PURE__ */ new Map();
+    const staged = [];
+    for (const [name2, value] of entries) {
+      const original = credentialRef(name2);
+      const unchanged = (await credentials.resolve(original))?.value === value;
+      if (!linked.has(name2)) {
+        if (!unchanged) throw new BackupUnlinkedCredentialError("\u5907\u4EFD\u542B\u672A\u5173\u8054\u8D26\u53F7\u7684\u51ED\u636E\uFF0C\u65E0\u6CD5\u5B89\u5168\u5BFC\u5165");
+        continue;
+      }
+      if (unchanged) refs.set(name2, original);
+      else {
+        const ref = credentialRef("OFM_RESTORE_" + randomUUID().replaceAll("-", "").toUpperCase());
+        refs.set(name2, ref);
+        staged.push({ ref, value });
+      }
+    }
+    const nextAccounts = accounts.map((account) => {
+      const ref = refs.get(account.credentialRef);
+      return ref && ref !== account.credentialRef ? { ...account, credentialRef: ref } : account;
+    });
+    const attempted = [];
+    try {
+      for (const entry of staged) {
+        attempted.push(entry.ref);
+        await credentials.set(entry.ref, entry.value);
+      }
+      await pool.replaceAll(nextAccounts, disabled, locks);
+      return { credentialsImported: refs.size, accountsImported: accounts.length, skipped: [], expiredAccounts, missingCredentials };
+    } catch (error) {
+      let failed = false;
+      for (const ref of attempted) {
+        try {
+          await credentials.unset(ref);
+        } catch {
+          failed = true;
+        }
+      }
+      if (failed) throw new BackupRecoveryError("\u90E8\u5206\u5907\u4EFD\u5199\u5165\u65E0\u6CD5\u6062\u590D\uFF0C\u8BF7\u68C0\u67E5\u5BBF\u4E3B\u5B58\u50A8");
+      throw error;
+    }
+  };
+  return withBackupOperation(pool, () => pool.withBackupWrite ? pool.withBackupWrite(apply2) : apply2());
+}
+
 // vendor/channel-pack/src/permanent-lock-store.ts
 import { existsSync as existsSync2, mkdirSync as mkdirSync2, readFileSync as readFileSync2, renameSync as renameSync2, writeFileSync as writeFileSync2 } from "node:fs";
 import { join as join2 } from "node:path";
@@ -31574,6 +31747,9 @@ var AccountPool = class {
    * `store.save()` 本身是异步的，两个写者的 `save` 可以乱序完成。
    */
   storeChain = Promise.resolve();
+  lockSaveChain = Promise.resolve();
+  backupWriteActive = false;
+  activeRemovals = 0;
   /** 锁定表的独立后端（权威落盘点）。 */
   lockStore;
   /** 首次访问时从后端载入账号列表、黑名单与锁定表。 */
@@ -31678,6 +31854,7 @@ var AccountPool = class {
    * 只写 `{ accounts }` 会把同一文档里的 `disabledModels` 抹掉。
    */
   async writeAccounts(accounts) {
+    this.assertWritable();
     this.cache = accounts;
     this.loaded = true;
     if (this.store.kind === "memory") {
@@ -31728,6 +31905,7 @@ var AccountPool = class {
    * 看似没生效的样子。
    */
   async setGatewayEnabled(enabled) {
+    this.assertWritable();
     this.ensureLoaded();
     if (this.gatewayEnabledCache === enabled) return;
     this.gatewayEnabledCache = enabled;
@@ -31756,6 +31934,7 @@ var AccountPool = class {
    * store 层 `sanitizeProviderOrder` 去重/剔除非字符串。
    */
   async setProviderOrder(order) {
+    this.assertWritable();
     this.ensureLoaded();
     const next = Array.isArray(order) ? [...order] : [];
     if (this.providerOrderCache.length === next.length && this.providerOrderCache.every((id, index) => id === next[index])) return;
@@ -31903,6 +32082,7 @@ var AccountPool = class {
   }
   /** 持久化模型黑名单（同时更新进程内权威副本）。 */
   async writeModels(disabledModels) {
+    this.assertWritable();
     this.modelCache = disabledModels;
     this.loaded = true;
     if (this.store.kind === "memory") {
@@ -31943,6 +32123,7 @@ var AccountPool = class {
    * 「键存在且为 true 即锁定」。
    */
   async setPermanentLocked(provider, locked) {
+    this.assertWritable();
     if (provider.length === 0) return;
     this.ensureLoaded();
     const next = { ...this.permanentLockCache };
@@ -31967,7 +32148,11 @@ var AccountPool = class {
     if (this.lockStore.kind === "memory") {
       this.ctx.logger?.warn?.("[channel-pack] \u65E0\u6CD5\u5B9A\u4F4D DSH home\uFF0C\u6C38\u4E45\u79EF\u5206\u9501\u5B9A\u4EC5\u5B58\u5728\u4E8E\u5185\u5B58\u4E2D");
     } else {
-      await this.lockStore.save({ ...this.permanentLockCache });
+      const locks = { ...this.permanentLockCache };
+      const saved = this.lockSaveChain.then(() => this.lockStore.save(locks));
+      this.lockSaveChain = saved.catch(() => {
+      });
+      await saved;
     }
     if (this.store.kind === "memory") return;
     await this.queueStoreSave().catch((error) => {
@@ -31993,7 +32178,7 @@ var AccountPool = class {
     for (const entry of filtered) {
       const status = { ...entry };
       try {
-        const info = await this.ctx.credentials.describe(credentialRef(entry.credentialRef));
+        const info = await this.ctx.credentials.describe(credentialRef2(entry.credentialRef));
         status.source = info.source;
       } catch {
       }
@@ -32018,16 +32203,26 @@ var AccountPool = class {
     const next = [...accounts];
     next[idx] = { ...next[idx], ...patch };
     await this.writeAccounts(next);
+    if (accounts[idx]?.refreshable !== next[idx]?.refreshable || accounts[idx]?.enabled !== next[idx]?.enabled) {
+      try {
+        this.ctx.emit("llm/adapters-updated");
+      } catch {
+      }
+    }
   }
   /** 删除账号（同时清理凭据） */
   async removeAccount(id) {
+    this.assertWritable();
     const entry = this.readAccounts().find((a) => a.id === id);
     if (!entry) return;
+    this.activeRemovals++;
     try {
-      await this.ctx.credentials.unset(credentialRef(entry.credentialRef));
-    } catch {
+      await this.ctx.credentials.unset(credentialRef2(entry.credentialRef)).catch(() => {
+      });
+      await this.writeAccounts(this.readAccounts().filter((a) => a.id !== id));
+    } finally {
+      this.activeRemovals--;
     }
-    await this.writeAccounts(this.readAccounts().filter((a) => a.id !== id));
   }
   /**
    * 重排某 provider 下账号的顺序（Channel Pack 拖拽排序）。
@@ -32100,7 +32295,7 @@ var AccountPool = class {
   /** 解析某个 credentialRef 下的凭据 JSON；不可用时返回 undefined。 */
   async resolveCredentialByRef(refName) {
     try {
-      const resolved = await this.ctx.credentials.resolve(credentialRef(refName));
+      const resolved = await this.ctx.credentials.resolve(credentialRef2(refName));
       if (!resolved) return void 0;
       const parsed = JSON.parse(resolved.value);
       return typeof parsed === "object" && parsed !== null ? parsed : void 0;
@@ -32261,7 +32456,7 @@ var AccountPool = class {
     for (const entry of candidates) {
       let resolved;
       try {
-        resolved = await this.ctx.credentials.resolve(credentialRef(entry.credentialRef));
+        resolved = await this.ctx.credentials.resolve(credentialRef2(entry.credentialRef));
       } catch (error) {
         failures.push(`${entry.id}: \u8BFB\u53D6\u51ED\u636E\u5931\u8D25 (${String(error)})`);
         continue;
@@ -32479,27 +32674,51 @@ var AccountPool = class {
       ...this.lockFields()
     };
   }
-  /**
-   * 整体替换账号列表与模型黑名单（备份导入用）。
-   *
-   * 与 {@link writeAccounts} / {@link writeModels} 的约定一致：整体写入时
-   * 必须同时携带账号与黑名单，否则会把另一份数据抹掉。这里一次落盘完成
-   * 两件事，避免中间态。
-   *
-   * ⚠️ 导入数据来自用户提供的备份文件（可能被手工编辑），因此先经
-   * `sanitizeAccounts` / `sanitizeDisabledModels` 归一化：只保留可用的
-   * 账号条目与显式 `true` 的黑名单项，坏条目直接丢弃而不是写进池里
-   * 反复触发选号失败。
-   */
-  async replaceAll(accounts, disabledModels, permanentLocks) {
-    const next = sanitizeAccounts(accounts);
-    this.cache = next;
-    this.modelCache = sanitizeDisabledModels(disabledModels);
-    if (permanentLocks !== void 0) {
-      this.permanentLockCache = sanitizePermanentLocks(permanentLocks);
+  assertWritable() {
+    if (this.backupWriteActive) throw new Error("\u6B63\u5728\u5BFC\u5165\u8D26\u53F7\u5907\u4EFD\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5");
+  }
+  async withBackupWrite(apply2) {
+    this.assertWritable();
+    if (this.activeRemovals > 0) throw new Error("\u6B63\u5728\u79FB\u9664\u8D26\u53F7\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5\u5BFC\u5165");
+    this.ensureLoaded();
+    this.backupWriteActive = true;
+    try {
+      await this.lockSaveChain;
+      await this.storeChain;
+      return await apply2();
+    } finally {
+      this.backupWriteActive = false;
     }
-    this.loaded = true;
-    await this.persistLocks();
+  }
+  /** Publish the replacement only after the stores accept the full snapshot. */
+  async replaceAll(accounts, disabledModels, permanentLocks) {
+    if (!this.backupWriteActive) throw new Error("\u5907\u4EFD\u5199\u5165\u5FC5\u987B\u4F7F\u7528\u8D26\u53F7\u6C60\u4E8B\u52A1");
+    const previousLocks = this.permanentLockCache;
+    const nextLocks = permanentLocks ?? previousLocks;
+    const next = {
+      accounts: [...accounts],
+      disabledModels,
+      loomyPermanentLocked: nextLocks.loomy === true,
+      gatewayEnabled: this.gatewayEnabledCache,
+      providerOrder: this.providerOrderCache
+    };
+    const persistLocks = permanentLocks !== void 0 && this.lockStore.kind !== "memory";
+    if (persistLocks) await this.lockStore.save(nextLocks);
+    try {
+      await this.store.save(next);
+    } catch (error) {
+      if (persistLocks) {
+        try {
+          await this.lockStore.save(previousLocks);
+        } catch {
+          throw new BackupRecoveryError("\u65E0\u6CD5\u6062\u590D\u6C38\u4E45\u79EF\u5206\u9501\u5B9A\u8BBE\u7F6E");
+        }
+      }
+      throw error;
+    }
+    this.cache = next.accounts;
+    this.modelCache = next.disabledModels;
+    this.permanentLockCache = nextLocks;
   }
 };
 async function providerCatalogVisible(accountPool, provider) {
@@ -32640,7 +32859,7 @@ function hasPricingHint(value) {
 function hasPricingHintText(text) {
   return /"pricing[_-]?url"\s*:/i.test(text);
 }
-var QUEUE_MAX_DELAY_MS = 1e4;
+var QUEUE_MAX_DELAY_MS = 30 * 6e4;
 var QUEUE_MAX_ATTEMPTS = 180;
 function readFiniteNumber(value) {
   return typeof value === "number" && Number.isFinite(value) ? value : void 0;
@@ -38525,7 +38744,12 @@ function withQueueAccountRotation(provider, options, create, timing = {}) {
             }
           }
         }
-        await sleep5(Math.min(Math.max(100, error.retryAfterMs ?? 1e3), QUEUE_MAX_DELAY_MS, deadline - now()), signal);
+        const waitMs = Math.min(Math.max(100, error.retryAfterMs ?? 1e3), QUEUE_MAX_DELAY_MS, deadline - now());
+        try {
+          options.onQueueWait?.({ provider, model, attempt: attempts, retryAfterMs: waitMs, queueInfo: error.queueInfo });
+        } catch {
+        }
+        await sleep5(waitMs, signal);
       } finally {
         await requests.run(request2, () => iterator.return?.());
       }
@@ -39918,16 +40142,30 @@ function buildLobsteraiModelsUrl(product, credential, clientVersion) {
 import { LlmAdapter as LlmAdapter4, LlmError as LlmError9, ReasoningEffortId as ReasoningEffortId4 } from "@deepseek-ai/dsh-llm";
 
 // vendor/channel-pack/src/qoder.ts
-import { createHash as createHash3, randomUUID, randomBytes as randomBytes3 } from "node:crypto";
+import { createHash as createHash3, randomUUID as randomUUID2, randomBytes as randomBytes3 } from "node:crypto";
 
 // vendor/channel-pack/src/qoder-product.ts
-function qoderCatalogInfo(product, liveState) {
-  if (liveState !== void 0 && Number.isFinite(liveState.fetchedAt)) {
-    return { source: "remote", fetchedAt: liveState.fetchedAt, pricing: "live", refreshSupported: true };
+function qoderCatalogInfo(product, options) {
+  if (options?.refreshSupported === true) {
+    return {
+      source: "static-snapshot",
+      snapshotDate: product.catalogSnapshotDate,
+      pricing: "reference-only",
+      refreshSupported: true
+    };
   }
   return {
     source: "static-snapshot",
     snapshotDate: product.catalogSnapshotDate,
+    pricing: "reference-only",
+    refreshSupported: false,
+    refreshUnavailableReason: "missing-authorized-catalog-contract"
+  };
+}
+function qoderLiveCatalogInfo(refreshedAt) {
+  return {
+    source: "live",
+    refreshedAt,
     pricing: "reference-only",
     refreshSupported: true
   };
@@ -40553,7 +40791,7 @@ async function createGlue() {
     }
     return cachedView;
   };
-  const readString8 = (ptr, len) => decoder2.decode(heap().subarray(ptr >>> 0, (ptr >>> 0) + len));
+  const readString9 = (ptr, len) => decoder2.decode(heap().subarray(ptr >>> 0, (ptr >>> 0) + len));
   const objects = new Array(1024).fill(void 0);
   objects.push(void 0, null, true, false);
   let firstFree = objects.length;
@@ -40601,7 +40839,7 @@ async function createGlue() {
       len = v.getInt32(stack + 4, true);
       const isError = v.getInt32(stack + 12, true);
       if (isError) throw takeObject(v.getInt32(stack + 8, true));
-      return readString8(ptr, len);
+      return readString9(ptr, len);
     } finally {
       exports.__wbindgen_add_to_stack_pointer(16);
       if (ptr) exports.__wbindgen_export4(ptr, len, 1);
@@ -40631,7 +40869,7 @@ async function createGlue() {
     __wbindgen_object_drop_ref: (a) => takeObject(a),
     __wbindgen_object_clone_ref: (a) => pushObject(heapObject(a)),
     __wbindgen_cast_0000000000000001: (a, e) => pushObject(heap().subarray(a >>> 0, (a >>> 0) + e)),
-    __wbindgen_cast_0000000000000002: (a, e) => pushObject(readString8(a, e)),
+    __wbindgen_cast_0000000000000002: (a, e) => pushObject(readString9(a, e)),
     __wbg_set_08463b1df38a7e29: (a, e, t) => pushObject(heapObject(a).set(heapObject(e), heapObject(t))),
     // ⚠️ 这两个签名**方向相反**：一个写 wasm 内存，一个调 JS 对象。
     // 写反会得到 Rust panic `unreachable`。
@@ -40669,9 +40907,9 @@ async function createGlue() {
     __wbg_static_accessor_SELF_24f78b6d23f286ea: () => globalThis.self === void 0 ? 0 : pushObject(globalThis.self),
     __wbg_static_accessor_WINDOW_59fd959c540fe405: () => globalThis.window === void 0 ? 0 : pushObject(globalThis.window),
     __wbg___wbindgen_throw_81fc77679af83bc6: (p, l) => {
-      throw new Error(readString8(p, l));
+      throw new Error(readString9(p, l));
     },
-    __wbg_Error_2e59b1b37a9a34c3: (p, l) => pushObject(new Error(readString8(p, l))),
+    __wbg_Error_2e59b1b37a9a34c3: (p, l) => pushObject(new Error(readString9(p, l))),
     __wbg___wbindgen_is_object_40c5a80572e8f9d3: (id) => {
       const v = heapObject(id);
       return typeof v === "object" && v !== null;
@@ -40686,7 +40924,7 @@ async function createGlue() {
     exports,
     heap,
     view,
-    readString: readString8,
+    readString: readString9,
     writeString,
     withStrings,
     lastLength: () => lastLength,
@@ -40772,6 +41010,53 @@ var QoderEncryptedInfer = class _QoderEncryptedInfer {
       return this.extractRequestResult(result);
     } finally {
       g.exports.__wbg_requestresult_free(result);
+    }
+  }
+  /**
+   * 构造带 `auth` 签名的任意请求（供上游 `qoder-catalog.ts` 等调用）。
+   */
+  prepareAuthRequest(input) {
+    const glue = this.g;
+    const headersJson = input.headers === void 0 ? void 0 : JSON.stringify(input.headers);
+    const result = glue.withStrings(
+      [input.endpoint, input.path, input.method, "auth"],
+      ([endpoint, path2, method, kind], [endpointLen, pathLen, methodLen, kindLen]) => {
+        let bodyPtr = 0;
+        let bodyLen = 0;
+        let headersPtr = 0;
+        let headersLen = 0;
+        if (input.body !== void 0) {
+          bodyPtr = glue.writeString(input.body);
+          bodyLen = glue.lastLength();
+        }
+        if (headersJson !== void 0) {
+          headersPtr = glue.writeString(headersJson);
+          headersLen = glue.lastLength();
+        }
+        return glue.callPointer((stack) => {
+          glue.exports.qodercontext_prepareRequest(
+            stack,
+            this.context,
+            endpoint,
+            endpointLen,
+            path2,
+            pathLen,
+            method,
+            methodLen,
+            kind,
+            kindLen,
+            bodyPtr,
+            bodyLen,
+            headersPtr,
+            headersLen
+          );
+        });
+      }
+    );
+    try {
+      return this.extractRequestResult(result);
+    } finally {
+      glue.exports.__wbg_requestresult_free(result);
     }
   }
   /**
@@ -40902,8 +41187,8 @@ function createQoderPkce() {
 function createQoderDeviceSession(machineId) {
   return {
     pkce: createQoderPkce(),
-    nonce: randomUUID(),
-    machineId: machineId ?? randomUUID()
+    nonce: randomUUID2(),
+    machineId: machineId ?? randomUUID2()
   };
 }
 function buildQoderAuthUrl(session, product) {
@@ -41227,6 +41512,157 @@ function unwrapQoderEnvelopeStream(response, label) {
     statusText: response.statusText,
     headers: { "Content-Type": "text/event-stream" }
   });
+}
+
+// vendor/channel-pack/src/qoder-catalog.ts
+var QODER_CATALOG_PATH = "/algo/api/v2/model/list";
+var QODER_CATALOG_SCENE = "chat";
+var QODER_CATALOG_TIMEOUT_MS = 15e3;
+var DEFAULT_CONTEXT_WINDOW = 2e5;
+function asRecord2(value) {
+  return typeof value === "object" && value !== null && !Array.isArray(value) ? value : void 0;
+}
+function readString2(source, key) {
+  const value = source[key];
+  return typeof value === "string" && value.length > 0 ? value : void 0;
+}
+function readNumber(source, key) {
+  const value = source[key];
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  if (typeof value === "string" && value.trim().length > 0) {
+    const parsed = Number(value);
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  return void 0;
+}
+function readContextWindow(entry) {
+  const tiers = asRecord2(entry.context_config);
+  let max = 0;
+  if (tiers !== void 0) {
+    for (const tier of Object.values(tiers)) {
+      const record = asRecord2(tier);
+      if (record === void 0) continue;
+      const tokens = readNumber(record, "token_count");
+      if (tokens !== void 0 && tokens > max) max = tokens;
+    }
+  }
+  if (max > 0) return max;
+  const maxInput = readNumber(entry, "max_input_tokens");
+  return maxInput !== void 0 && maxInput > 0 ? maxInput : DEFAULT_CONTEXT_WINDOW;
+}
+function readThinking(entry) {
+  const thinking = asRecord2(entry.thinking_config);
+  if (thinking === void 0) return {};
+  const enabled = asRecord2(thinking.enabled);
+  const effortsRaw = enabled === void 0 ? void 0 : asRecord2(enabled.efforts);
+  const efforts = effortsRaw === void 0 ? [] : Object.keys(effortsRaw);
+  let defaultEffort;
+  if (effortsRaw !== void 0) {
+    for (const key of Object.keys(effortsRaw)) {
+      const record = asRecord2(effortsRaw[key]);
+      if (record?.is_default === true) {
+        defaultEffort = key;
+        break;
+      }
+    }
+  }
+  return {
+    ...efforts.length > 0 ? { efforts } : {},
+    ...defaultEffort !== void 0 ? { defaultEffort } : {},
+    ...thinking.disabled !== void 0 ? { supportsDisable: true } : {}
+  };
+}
+function readPromotion(entry) {
+  const promotion = asRecord2(entry.promotion);
+  if (promotion === void 0) return void 0;
+  const active = promotion.active === true;
+  const discountFactor = readNumber(promotion, "discount_factor");
+  const beforePromotionPriceFactor = readNumber(promotion, "before_promotion_price_factor");
+  const windowStart = readString2(promotion, "window_start");
+  const windowEnd = readString2(promotion, "window_end");
+  const badge = asRecord2(promotion.badge);
+  const badgeZh = badge === void 0 ? void 0 : readString2(badge, "zh");
+  return {
+    active,
+    ...discountFactor !== void 0 ? { discountFactor } : {},
+    ...beforePromotionPriceFactor !== void 0 ? { beforePromotionPriceFactor } : {},
+    ...windowStart !== void 0 ? { windowStart } : {},
+    ...windowEnd !== void 0 ? { windowEnd } : {},
+    ...badgeZh !== void 0 ? { badgeZh } : {}
+  };
+}
+function mapCatalogEntry(raw) {
+  const entry = asRecord2(raw);
+  if (entry === void 0 || entry.enable === false) return void 0;
+  const id = readString2(entry, "key");
+  const name2 = readString2(entry, "display_name");
+  if (id === void 0 || name2 === void 0) return void 0;
+  const priceFactor = readNumber(entry, "price_factor");
+  const originalPriceFactor = readNumber(entry, "original_price_factor") ?? readNumber(entry, "before_promotion_price_factor");
+  const promotion = readPromotion(entry);
+  const isFree = entry.is_free === true ? true : void 0;
+  return {
+    id,
+    name: name2,
+    contextWindow: readContextWindow(entry),
+    ...entry.is_vl === void 0 ? {} : { supportsImage: entry.is_vl === true },
+    ...entry.is_reasoning === void 0 ? {} : { supportsThinking: entry.is_reasoning === true },
+    ...isFree === void 0 ? {} : { isFree },
+    ...priceFactor === void 0 ? {} : { priceFactor },
+    ...originalPriceFactor === void 0 ? {} : { originalPriceFactor },
+    ...promotion === void 0 ? {} : { promotion },
+    ...readThinking(entry)
+  };
+}
+function parseQoderCatalog(body) {
+  const root = asRecord2(body);
+  if (root === void 0) return [];
+  const scene = root[QODER_CATALOG_SCENE];
+  if (!Array.isArray(scene)) return [];
+  const seen = /* @__PURE__ */ new Set();
+  const models = [];
+  for (const raw of scene) {
+    const model = mapCatalogEntry(raw);
+    if (model === void 0 || seen.has(model.id)) continue;
+    seen.add(model.id);
+    models.push(model);
+  }
+  return models;
+}
+async function fetchQoderLiveCatalog(credential, product, fetchImpl = fetch, now = Date.now) {
+  if (credential === void 0) return void 0;
+  const token = credential.security_oauth_token ?? credential.access_token;
+  const machineId = credential.machine_id;
+  if (typeof token !== "string" || token.length === 0) return void 0;
+  if (typeof machineId !== "string" || machineId.length === 0) return void 0;
+  if (typeof credential.uid !== "string" || credential.uid.length === 0) return void 0;
+  let client;
+  try {
+    client = await QoderEncryptedInfer.create({
+      user: { uid: credential.uid, securityOauthToken: token },
+      machineId,
+      metadata: { ...product.clientMetadata },
+      host: product.encryptedInferBase
+    });
+    const request2 = client.prepareAuthRequest({
+      endpoint: product.encryptedInferBase,
+      path: QODER_CATALOG_PATH,
+      method: "GET"
+    });
+    const response = await fetchImpl(request2.url, {
+      method: "GET",
+      headers: request2.headers,
+      signal: AbortSignal.timeout(QODER_CATALOG_TIMEOUT_MS)
+    });
+    if (!response.ok) return void 0;
+    const models = parseQoderCatalog(await response.json());
+    if (models.length === 0) return void 0;
+    return { models, refreshedAt: now() };
+  } catch {
+    return void 0;
+  } finally {
+    client?.dispose();
+  }
 }
 
 // vendor/channel-pack/src/reasoning-ladder.ts
@@ -41797,6 +42233,8 @@ async function* consumeOpenAiSse(response, options, config) {
 }
 
 // vendor/channel-pack/src/qoder-adapter.ts
+var QODER_CATALOG_TTL_MS = 30 * 6e4;
+var QODER_CATALOG_RETRY_MS = 6e4;
 var parseQoderQueueError = parseQueueError;
 var qoderQueueDelayMs = queueDelayMs;
 function isQuotaExceededError2(error) {
@@ -41944,11 +42382,9 @@ var QoderAdapter = class extends LlmAdapter4 {
   remoteIndex;
   /** 实时目录的采集时刻（毫秒）；同时是「是否 live」的判据。 */
   remoteFetchedAt;
-  /**
-   * 目录加载闸门：并发去重 + 失败/空结果冷却。
-   * 依据见 `src/remote-catalog-gate.ts`（首屏「加载模型巨长」的实测归因）。
-   */
-  catalogGate = new RemoteCatalogGate();
+  catalogRefresh;
+  catalogAttemptedAt = 0;
+  catalogRecoverable = true;
   /** 本适配器是否接上了实时目录探测（`model.refresh` 用它判断能否承诺刷新）。 */
   refreshSupported() {
     return this.options.fetchRemoteModels !== void 0;
@@ -41958,7 +42394,8 @@ var QoderAdapter = class extends LlmAdapter4 {
     this.remoteModels = void 0;
     this.remoteIndex = void 0;
     this.remoteFetchedAt = void 0;
-    this.catalogGate.reset();
+    this.catalogAttemptedAt = 0;
+    this.catalogRecoverable = true;
   }
   /**
    * 强制重新探测实时目录（`model.refresh` 与登录/续期后使用）。
@@ -41970,32 +42407,67 @@ var QoderAdapter = class extends LlmAdapter4 {
     await this.ensureRemoteModels();
     return this.remoteModels !== void 0;
   }
+  catalogTtlMs() {
+    const envRaw = process.env.DSH_QODER_CATALOG_TTL_MS;
+    const parsed = envRaw !== void 0 && envRaw.trim().length > 0 ? Number(envRaw) : Number.NaN;
+    if (Number.isFinite(parsed) && parsed >= 0) return parsed;
+    return this.options.remoteCatalogTtlMs ?? (this.options.fetchRemoteModels !== void 0 ? QODER_REMOTE_CATALOG_TTL_MS : QODER_CATALOG_TTL_MS);
+  }
   /**
    * 懒加载实时目录：TTL 内直接用缓存，过期才重探。
-   *
-   * 闸门挡两件事（见 `remote-catalog-gate.ts`）：`listModels` / `resolveModel` /
-   * `stream` 会被 DSH **并发**调用（一次拉取 × 每个模型），以及失败后的冷却。
    */
   async ensureRemoteModels() {
-    const fetchRemote = this.options.fetchRemoteModels;
-    if (fetchRemote === void 0) return;
-    const ttl = this.options.remoteCatalogTtlMs ?? QODER_REMOTE_CATALOG_TTL_MS;
-    if (this.remoteModels !== void 0 && this.remoteFetchedAt !== void 0 && this.now() - this.remoteFetchedAt < ttl) return;
-    await this.catalogGate.run(async () => {
-      const models = await fetchRemote();
-      if (models.length === 0) return false;
-      this.remoteModels = models;
-      this.remoteIndex = new Map(models.map((model) => [model.id, model]));
-      this.remoteFetchedAt = this.now();
-      return true;
-    });
+    const now = this.now();
+    if (this.remoteModels !== void 0 && this.remoteFetchedAt !== void 0 && now - this.remoteFetchedAt < this.catalogTtlMs()) return;
+    const inflight2 = this.catalogRefresh;
+    if (inflight2 !== void 0) {
+      await inflight2;
+      return;
+    }
+    if (!this.catalogRecoverable && now - this.catalogAttemptedAt < QODER_CATALOG_RETRY_MS) return;
+    this.catalogAttemptedAt = now;
+    const task = (async () => {
+      try {
+        if (this.options.fetchRemoteModels !== void 0) {
+          const models = await this.options.fetchRemoteModels();
+          if (models.length === 0) {
+            this.catalogRecoverable = false;
+            return;
+          }
+          this.remoteModels = models;
+          this.remoteIndex = new Map(models.map((model) => [model.id, model]));
+          this.remoteFetchedAt = this.now();
+          this.catalogRecoverable = true;
+          return;
+        }
+        let credential = await this.options.resolveCredential(void 0);
+        if (credential !== void 0 && credential.uid === void 0 && this.options.resolveUid !== void 0) {
+          credential = await this.options.resolveUid(credential) ?? credential;
+        }
+        const live = await fetchQoderLiveCatalog(credential, this.product, this.fetchImpl, () => this.now());
+        if (live === void 0) {
+          this.catalogRecoverable = false;
+          return;
+        }
+        this.remoteModels = live.models;
+        this.remoteIndex = new Map(live.models.map((model) => [model.id, model]));
+        this.remoteFetchedAt = live.refreshedAt;
+        this.catalogRecoverable = true;
+      } catch {
+        this.catalogRecoverable = false;
+      } finally {
+        if (this.catalogRefresh === task) this.catalogRefresh = void 0;
+      }
+    })();
+    this.catalogRefresh = task;
+    await task;
   }
   /** 本次运行的目录来源元信息（`model.list` 播报给界面）。 */
   catalogInfo() {
-    return qoderCatalogInfo(
-      this.product,
-      this.remoteFetchedAt === void 0 ? void 0 : { fetchedAt: this.remoteFetchedAt }
-    );
+    if (this.remoteFetchedAt === void 0) {
+      return qoderCatalogInfo(this.product, { refreshSupported: this.refreshSupported() });
+    }
+    return qoderLiveCatalogInfo(new Date(this.remoteFetchedAt).toISOString());
   }
   /**
    * 可中止的休眠；信号中止时立即 resolve（不抛错，由调用方检查 signal）。
@@ -42102,6 +42574,7 @@ var QoderAdapter = class extends LlmAdapter4 {
    * 我们应该按照他的设置给出可设置的档位选择」）。
    */
   async resolveModel(provider, model, _signal) {
+    await this.ensureRemoteModels();
     const entry = (this.remoteIndex ?? this.fallbackIndex).get(model);
     const live = this.liveCatalog;
     const resolved = {
@@ -42132,7 +42605,7 @@ var QoderAdapter = class extends LlmAdapter4 {
   }
   catalogDescription() {
     if (this.liveCatalog) {
-      return "Qoder \u5B9E\u65F6\u6A21\u578B\u76EE\u5F55\uFF08\u672C\u6B21\u4F1A\u8BDD\u4ECE /api/v2/model/list \u63A2\u6D4B\uFF09\u3002\u6A21\u578B\u3001\u500D\u7387\u4E0E\u514D\u8D39\u72B6\u6001\u5747\u4E3A\u5F53\u524D\u503C\uFF1B\u76EE\u5F55\u4F1A\u6309\u7F13\u5B58\u5468\u671F\u81EA\u52A8\u5237\u65B0\u3002";
+      return "Qoder \u5B9E\u65F6\u6A21\u578B\u76EE\u5F55\uFF08\u5B98\u65B9 models.list \u63A5\u53E3\uFF09\u3002\u500D\u7387\u4E3A\u8BE5\u6B21\u76EE\u5F55\u4E0B\u53D1\u65F6\u523B\u7684\u53C2\u8003\u503C\uFF0C\u4EC5\u4F9B\u53C2\u8003\uFF0C\u4E0D\u4EE3\u8868\u5F53\u524D\u4EF7\u683C\u6216\u5B9E\u9645\u6263\u8D39\u3002";
     }
     return `Qoder \u9759\u6001\u76EE\u5F55\u5FEB\u7167\uFF08${this.product.catalogSnapshotDate}\uFF09\u3002\u6A21\u578B\u3001\u500D\u7387\u53CA\u514D\u8D39\u72B6\u6001\u53EF\u80FD\u5DF2\u8FC7\u671F\uFF0C\u4EC5\u4F9B\u53C2\u8003\uFF0C\u4E0D\u4EE3\u8868\u5F53\u524D\u4EF7\u683C\u6216\u5B9E\u9645\u6263\u8D39\u3002\u767B\u5F55\u8D26\u53F7\u540E\u81EA\u52A8\u63A2\u6D4B\u5B9E\u65F6\u76EE\u5F55\uFF0C\u4E5F\u53EF\u5728\u6A21\u578B\u9762\u677F\u624B\u52A8\u5237\u65B0\u3002`;
   }
@@ -42324,6 +42797,7 @@ var QoderAdapter = class extends LlmAdapter4 {
           errorBody = void 0;
         }
         if (queueInfo !== void 0) {
+          if (qoderQueueDelayMs(queueInfo) === void 0) queueInfo.retry_after_ms = retryAfterMsFromResponse(response.headers);
           await retryQueuedRequest(queueInfo);
           continue;
         }
@@ -42378,7 +42852,9 @@ var QoderAdapter = class extends LlmAdapter4 {
         } catch (error) {
           if (error instanceof ModelQueuedError) {
             if (emittedAnyChunk) throw error;
-            await retryQueuedRequest(queueInfoOf(error));
+            const queueInfo = { ...queueInfoOf(error) };
+            if (qoderQueueDelayMs(queueInfo) === void 0) queueInfo.retry_after_ms = retryAfterMsFromResponse(response.headers);
+            await retryQueuedRequest(queueInfo);
             queued = true;
             break;
           }
@@ -42484,7 +42960,12 @@ var QoderAdapter = class extends LlmAdapter4 {
     const waitMs = qoderQueueDelayMs(queueInfo);
     const requestedWaitMs = Math.max(100, waitMs ?? 1e3);
     const remainingMs = Math.max(0, deadline - this.now());
-    await this.sleep(Math.min(requestedWaitMs, remainingMs), options.signal);
+    const delayMs = Math.min(requestedWaitMs, remainingMs);
+    try {
+      this.options.onQueueWait?.({ provider: this.product.id, model: options.model, attempt: attempts, retryAfterMs: delayMs, queueInfo: { ...queueInfo } });
+    } catch {
+    }
+    await this.sleep(delayMs, options.signal);
     if (isAborted(options.signal)) {
       throw new LlmError9("qoder: \u6392\u961F\u7B49\u5F85\u671F\u95F4\u8BF7\u6C42\u5DF2\u53D6\u6D88", "QUEUE");
     }
@@ -42601,6 +43082,22 @@ var TRAE_UG_HOST = "https://api.trae.cn";
 var TRAE_OAUTH_HOST = "https://api.trae.com.cn";
 var TRAE_CONSOLE_HOST = "https://www.trae.cn";
 var TRAE_FALLBACK_MODELS = [
+  { id: "qwen4-max", name: "Qwen4-Max (Pro+)", requiredPlan: "pro-plus" },
+  { id: "qwen3.8-max", name: "Qwen3.8-Max" },
+  { id: "glm-5.4", name: "GLM-5.4" },
+  { id: "glm-5.3-flashx", name: "GLM-5.3-FlashX" },
+  { id: "glm-5.3", name: "GLM-5.3" },
+  { id: "glm-5.3-flash", name: "GLM-5.3-Flash" },
+  { id: "kimi-k3.1-pro", name: "Kimi-K3.1-Pro" },
+  { id: "kimi-k3.1-highspeed", name: "Kimi-K3.1-Highspeed" },
+  { id: "kimi-k2.8-preview", name: "Kimi-K2.8-Preview" },
+  { id: "mimo-v2.6-pro", name: "MiMo-V2.6-Pro" },
+  { id: "mimo-v2.6-flash", name: "MiMo-V2.6-Flash" },
+  { id: "minimax-m3.1-flash", name: "MiniMax-M3.1-Flash" },
+  { id: "step-5", name: "Step-5" },
+  { id: "step-5-preview", name: "Step-5-Preview" },
+  { id: "DeepSeek-V4.1-Flash-1017", name: "DeepSeek-V4.1-Flash-1017" },
+  { id: "DeepSeek-V4.1-Flash", name: "DeepSeek-V4.1-Flash" },
   { id: "DeepSeek-V4-Flash-Official", name: "DeepSeek V4 Flash Official", contextWindow: 2e5 },
   { id: "Doubao-Seed-2.1-Pro", name: "Doubao Seed 2.1 Pro", contextWindow: 2e5 },
   { id: "seed-code-pro-0430", name: "Seed Code Pro 0430", contextWindow: 2e5 },
@@ -42667,9 +43164,7 @@ function isTruthyFlag(raw) {
   return value === "1" || value === "true" || value === "yes";
 }
 function resolveMaxModeFlag(raw) {
-  if (raw === void 0) return true;
-  const value = raw.trim().toLowerCase();
-  return !(value === "0" || value === "false" || value === "no" || value === "off");
+  return isTruthyFlag(raw);
 }
 function resolveMaxModeModels(raw) {
   if (raw === void 0) return void 0;
@@ -43044,6 +43539,28 @@ function readActivityDiscount(entry, nowSec = Math.floor(Date.now() / 1e3)) {
   if (endsAtSec !== void 0 && endsAtSec <= nowSec) return void 0;
   return endsAtSec === void 0 ? { originalRate: before } : { originalRate: before, endsAtSec };
 }
+var TRAE_FREE_IDENTITY = 0;
+function readAccessIdentities(entry) {
+  const raw = entry.display_contact_config ?? entry.DisplayContactConfig;
+  if (typeof raw !== "string" || raw.length === 0) return void 0;
+  const config = parseJsonObject(raw);
+  const access = config?.access ?? config?.Access;
+  if (typeof access !== "object" || access === null) return void 0;
+  const accessRecord = access;
+  if (readBooleanField(accessRecord, "enable") === false) return void 0;
+  const data = accessRecord.data ?? accessRecord.Data;
+  if (typeof data !== "object" || data === null) return void 0;
+  const identities = data.identity_list ?? data.IdentityList;
+  if (!Array.isArray(identities)) return void 0;
+  const values = identities.filter((value) => typeof value === "number" && Number.isSafeInteger(value));
+  return values.length > 0 ? values : void 0;
+}
+function isTraePlanRestricted(model) {
+  if (model?.accessIdentities !== void 0 && model.accessIdentities.length > 0) {
+    return !model.accessIdentities.includes(TRAE_FREE_IDENTITY);
+  }
+  return model?.requiredPlan === "pro-plus";
+}
 function parseJsonObject(raw) {
   try {
     const parsed = JSON.parse(raw);
@@ -43073,6 +43590,8 @@ function parseTraeConfigEntry(entry, channel) {
   const reasoningConfig = readReasoningEffortConfig(entry);
   const creditsRate = readConsumptionRate(entry);
   const discount = readActivityDiscount(entry);
+  const accessIdentities = readAccessIdentities(entry);
+  const requiredPlan = /^(?:qwen[-_ ]?4[-_ ]?max)$/i.test(id) || /^qwen[-_ ]?4[-_ ]?max(?: \(Pro\+\))?$/i.test(name2) ? "pro-plus" : void 0;
   return {
     id,
     name: name2,
@@ -43091,7 +43610,9 @@ function parseTraeConfigEntry(entry, channel) {
     ...maxOutputTokens === void 0 ? {} : { maxOutputTokens },
     ...creditsRate === void 0 ? {} : { creditsRate },
     ...discount === void 0 ? {} : { originalCreditsRate: discount.originalRate },
-    ...discount?.endsAtSec === void 0 ? {} : { discountEndsAtSec: discount.endsAtSec }
+    ...discount?.endsAtSec === void 0 ? {} : { discountEndsAtSec: discount.endsAtSec },
+    ...accessIdentities === void 0 ? {} : { accessIdentities },
+    ...requiredPlan === void 0 ? {} : { requiredPlan }
   };
 }
 function parseTraeBatchModelList(body, channelPriority = TRAE_CHANNELS) {
@@ -43154,7 +43675,7 @@ function deriveRotatingMachineId(baseMachineId, generation) {
   if (!Number.isFinite(generation) || generation <= 0) return baseMachineId;
   return createHash4("sha256").update(`${baseMachineId}#machine${Math.floor(generation)}`, "utf8").digest("hex").slice(0, 32);
 }
-var TRAE_DEFAULT_MAX_COMPLETION_TOKENS = 64e3;
+var TRAE_DEFAULT_MAX_COMPLETION_TOKENS = 32e3;
 function resolveTraeMaxCompletionTokens() {
   const raw = Number.parseInt(process.env.DSH_TRAE_MAX_COMPLETION_TOKENS ?? "", 10);
   if (Number.isFinite(raw) && raw >= 0) return raw;
@@ -43162,8 +43683,7 @@ function resolveTraeMaxCompletionTokens() {
 }
 function clampTraeMaxTokens(value, limit = resolveTraeMaxCompletionTokens()) {
   if (value === void 0 || !Number.isFinite(value) || value <= 0) return value;
-  if (limit <= 0) return value;
-  return Math.min(value, limit);
+  return Math.min(value, limit > 0 ? limit : TRAE_DEFAULT_MAX_COMPLETION_TOKENS, TRAE_DEFAULT_MAX_COMPLETION_TOKENS);
 }
 function readStringField4(source, key) {
   const value = source[key];
@@ -43186,12 +43706,12 @@ function readBooleanField(source, key) {
 }
 var TRAE_DEFAULT_MODEL = "glm-5.2";
 var TRAE_FUNCTION = "solo_work_lite";
-var TRAE_MAX_CONTEXT_TOKENS = 1e6;
-var TRAE_MAX_PROMPT_TOKENS = 936e3;
-var TRAE_MAX_OUTPUT_TOKENS = 64e3;
+var TRAE_MAX_CONTEXT_TOKENS = 2e5;
+var TRAE_MAX_OUTPUT_TOKENS = 32e3;
 var TRAE_MAX_MODE_TYPE = 1;
 function traeMaxModeFields(maxContext, outputMax) {
-  const context = maxContext > 0 ? maxContext : TRAE_MAX_CONTEXT_TOKENS;
+  const context = Math.min(Number.isFinite(maxContext) && maxContext > 0 ? maxContext : TRAE_MAX_CONTEXT_TOKENS, TRAE_MAX_CONTEXT_TOKENS);
+  const output = Math.min(outputMax !== void 0 && Number.isFinite(outputMax) && outputMax > 0 ? outputMax : TRAE_MAX_OUTPUT_TOKENS, TRAE_MAX_OUTPUT_TOKENS, context);
   return {
     model_auto_selection: {
       strategy: "max",
@@ -43201,8 +43721,8 @@ function traeMaxModeFields(maxContext, outputMax) {
     model_selection_strategy: "max",
     mode_type: TRAE_MAX_MODE_TYPE,
     context_window_size: context,
-    prompt_max_tokens: TRAE_MAX_PROMPT_TOKENS,
-    max_tokens: outputMax !== void 0 && outputMax > 0 ? outputMax : TRAE_MAX_OUTPUT_TOKENS
+    prompt_max_tokens: context - output,
+    max_tokens: output
   };
 }
 function transformToSOLOBody(openaiBody, modelMapping, channel) {
@@ -43375,6 +43895,12 @@ function normalizeTraeToolCalls(calls) {
 }
 
 // vendor/channel-pack/src/trae-errors.ts
+function traeEmbeddedClientStatus(message2) {
+  if (/\bEntryTooBig\b|request entity too large|payload too large/i.test(message2)) return 413;
+  const match = /\b(?:http(?:\s+error)?|(?:error|status)\s*(?:code)?)\s*[:=]?\s*(4\d\d)\b/i.exec(message2);
+  const status = Number(match?.[1]);
+  return status >= 400 && status < 500 && status !== 408 && status !== 425 ? status : void 0;
+}
 var SESSION_DEAD_MARKERS = [
   "login",
   "token \u5931\u6548",
@@ -43387,8 +43913,9 @@ var PLAN_LIMIT_MARKERS = ['"code":1005', "1005"];
 var QUOTA_EXCEEDED_MARKERS = ["4008", '"code":4008', "quota", "exceeded the quota"];
 function classifyTraeError(status, body) {
   const lower = body.toLowerCase();
+  if (status < 500 && (status === 413 || traeEmbeddedClientStatus(body) === 413)) return "body-too-large";
   for (const marker of PLAN_LIMIT_MARKERS) {
-    if (body.includes(marker) && (body.includes("plan") || lower.includes("plan"))) {
+    if (body.includes(marker)) {
       return "hard-plan";
     }
   }
@@ -43411,10 +43938,10 @@ function classifyTraeError(status, body) {
   return "none";
 }
 function shouldRotateTraeAccount(kind) {
-  return kind !== "none";
+  return kind !== "none" && kind !== "hard-plan" && kind !== "body-too-large";
 }
 function recordsTraeRateLimit(kind) {
-  return kind === "hard-plan" || kind === "soft-rate" || kind === "not-found" || kind === "quota-exceeded";
+  return kind === "soft-rate" || kind === "not-found" || kind === "quota-exceeded";
 }
 function isTraeTerminalError(kind) {
   return kind === "session-dead";
@@ -43462,7 +43989,7 @@ var TRAE_RATE_LIMIT_FALLBACK_MS = 36e5;
 var TRAE_MAX_ROTATE = 3;
 var TRAE_ROTATABLE_STREAM_ERROR = "TRAE_ROTATABLE_STREAM_ERROR";
 function isRotatableStreamError(code) {
-  return code === 1005 || code === 4008 || code === 4011;
+  return code === 4008 || code === 4011;
 }
 var TRAE_MACHINE_ID_ROTATE_EVERY = 4;
 function errorMessage5(error) {
@@ -43617,7 +44144,7 @@ function errorDetail5(body) {
 function httpErrorCode5(status) {
   if (status === 401 || status === 403) return "AUTH";
   if (status === 429) return "RATE_LIMIT";
-  if (status === 400) return "INVALID_REQUEST";
+  if (status >= 400 && status < 500 && status !== 408 && status !== 425) return "INVALID_REQUEST";
   if (status >= 500) return "SERVER";
   return `HTTP_${status}`;
 }
@@ -43755,25 +44282,18 @@ var TraeAdapter = class extends LlmAdapter5 {
     return channel !== void 0 && channel.length > 0 ? channel : this.product.function;
   }
   /**
-   * 模型的上下文窗口：远端优先，兜底表次之。
-   *
-   * ⚠️ 开启 Max 模式时改用 `context_window_tokens.max`（1M）。两者**不能混用**：
-   * 未开 Max 却声明 1M 会让 DSH 把超长上下文直接发出去，而上游按 200K 校验后
-   * 拒绝（输入被截断或 4xx）。
+   * 模型上下文采用远端声明与保守 200K 总窗口中的较小值。
    */
   contextWindowFor(model) {
     const meta = this.remoteMeta.get(model);
-    if (this.maxModeFor(model)) {
-      return meta?.maxContextWindow ?? TRAE_MAX_CONTEXT_TOKENS;
-    }
-    return meta?.contextWindow ?? this.fallbackIndex.get(model)?.contextWindow;
+    const declared = this.maxModeFor(model) ? meta?.maxContextWindow : meta?.contextWindow ?? this.fallbackIndex.get(model)?.contextWindow;
+    return declared === void 0 ? void 0 : Math.min(declared, TRAE_MAX_CONTEXT_TOKENS);
   }
   /**
-   * 该模型本次是否启用 **Max 模式**（1M 上下文）。
+   * 该模型本次是否启用 Max 路由；预算仍受保守总窗口约束。
    *
    * 三个条件缺一不可（对齐 `Trae2api-cn/trae_remote_client.py:249-277`）：
-   * 1. 产品级开关（`DSH_TRAE_MAX_MODE`）未关 —— **默认开启**，用户要求
-   *    「上下文用最大的那一档」；显式设 `0` / `false` 才关回 200K；
+   * 1. 产品级开关（`DSH_TRAE_MAX_MODE`）显式开启；
    * 2. 远端 `display_config.max_mode === true` —— **绝不**给未标记的模型硬套
    *    Max 参数，上游会拒绝（`_max_mode_requested` 的注释明写
    *    "Never fabricate max limits for a model the account config does not mark"）；
@@ -43827,10 +44347,9 @@ var TraeAdapter = class extends LlmAdapter5 {
    */
   maxOutputTokensFor(model) {
     const meta = this.remoteMeta.get(model);
-    if (this.maxModeFor(model) && meta?.maxModeOutputTokens !== void 0) {
-      return meta.maxModeOutputTokens;
-    }
-    return meta?.maxOutputTokens ?? this.product.fallbackMaxOutputTokens;
+    const declared = this.maxModeFor(model) && meta?.maxModeOutputTokens !== void 0 ? meta.maxModeOutputTokens : meta !== void 0 ? meta.maxOutputTokens : this.fallbackIndex.get(model)?.contextWindow === void 0 ? void 0 : this.product.fallbackMaxOutputTokens;
+    if (declared === void 0) return void 0;
+    return Math.min(clampTraeMaxTokens(declared) ?? 32e3, this.contextWindowFor(model) ?? TRAE_MAX_CONTEXT_TOKENS);
   }
   /**
    * 静态兜底模型目录。
@@ -43866,7 +44385,10 @@ var TraeAdapter = class extends LlmAdapter5 {
     await this.ensureRemoteModels();
     const source = this.listAllModels();
     const disabled = this.options.accountPool?.disabledModelsFor(this.product.id);
-    const listed = disabled === void 0 || disabled.size === 0 ? source : source.filter((model) => !disabled.has(model.id));
+    const disabledFiltered = disabled === void 0 || disabled.size === 0 ? source : source.filter((model) => !disabled.has(model.id));
+    const listed = disabledFiltered.filter((model) => !isTraePlanRestricted(
+      { ...this.fallbackIndex.get(model.id), ...this.remoteMeta.get(model.id) }
+    ));
     return listed.map((model) => ({
       provider: this.product.id,
       id: model.id,
@@ -43963,8 +44485,12 @@ var TraeAdapter = class extends LlmAdapter5 {
       }));
     }
     if (options.temperature !== void 0) openaiBody.temperature = options.temperature;
-    const maxTokens = clampTraeMaxTokens(options.maxTokens);
+    const modelMaxTokens = this.maxOutputTokensFor(options.model) ?? 32e3;
+    const maxTokens = clampTraeMaxTokens(options.maxTokens ?? modelMaxTokens, modelMaxTokens);
     if (maxTokens !== void 0) openaiBody.max_tokens = maxTokens;
+    const contextWindow = this.contextWindowFor(options.model) ?? TRAE_MAX_CONTEXT_TOKENS;
+    openaiBody.context_window_size = contextWindow;
+    openaiBody.prompt_max_tokens = Math.max(0, contextWindow - (maxTokens ?? 32e3));
     if (options.stop !== void 0 && options.stop.length > 0) openaiBody.stop = options.stop;
     if (options.reasoningEffort !== void 0) {
       openaiBody.reasoning_effort = options.reasoningEffort;
@@ -43975,7 +44501,7 @@ var TraeAdapter = class extends LlmAdapter5 {
         openaiBody,
         traeMaxModeFields(
           meta?.maxContextWindow ?? TRAE_MAX_CONTEXT_TOKENS,
-          meta?.maxModeOutputTokens
+          maxTokens
         )
       );
     }
@@ -44040,6 +44566,9 @@ var TraeAdapter = class extends LlmAdapter5 {
       }
       if (lastKind === "quota-exceeded") {
         throw new LlmError10(`trae: \u79EF\u5206\u4E0D\u8DB3\uFF08${errorDetail5(errorText)}\uFF09`, "QUOTA_EXCEEDED", { status: lastStatus });
+      }
+      if (lastKind === "hard-plan") {
+        throw new LlmError10(`trae: \u5F53\u524D\u5957\u9910\u4E0D\u542B\u8BE5\u6A21\u578B\uFF08${errorDetail5(errorText)}\uFF09`, "PERMISSION_DENIED", { status: lastStatus });
       }
       throw new LlmError10(`trae: ${errorDetail5(errorText)}`, httpErrorCode5(lastStatus), { status: lastStatus });
     }
@@ -44336,12 +44865,14 @@ var TraeAdapter = class extends LlmAdapter5 {
                 case "error": {
                   if (ev.errorCode !== void 0 && ev.errorMessage !== void 0) {
                     const message2 = traeStreamErrorMessage(ev.errorCode, ev.errorMessage, options.model);
-                    if (isRotatableStreamError(ev.errorCode) && !gotAnyContent) {
+                    const embeddedStatus = traeEmbeddedClientStatus(ev.errorMessage);
+                    if (embeddedStatus === void 0 && isRotatableStreamError(ev.errorCode) && !gotAnyContent) {
                       throw new LlmError10(message2, TRAE_ROTATABLE_STREAM_ERROR);
                     }
                     throw new LlmError10(
                       message2,
-                      ev.errorCode === 1005 || ev.errorCode === 4008 ? "QUOTA_EXCEEDED" : "SERVER"
+                      embeddedStatus !== void 0 ? "INVALID_REQUEST" : ev.errorCode === 1005 ? "PERMISSION_DENIED" : ev.errorCode === 4008 ? "QUOTA_EXCEEDED" : "SERVER",
+                      embeddedStatus === void 0 ? void 0 : { status: embeddedStatus }
                     );
                   }
                   break;
@@ -44541,7 +45072,7 @@ function clineExhaustedAdvice(status, hint, resetAtMs) {
 }
 
 // vendor/channel-pack/src/cline.ts
-function readString2(source, keys) {
+function readString3(source, keys) {
   for (const key of keys) {
     const value = source[key];
     if (typeof value === "string" && value.trim().length > 0) return value.trim();
@@ -44564,14 +45095,14 @@ function parseClineTokenPayload(value) {
   }
   const envelope = value;
   const inner = typeof envelope.data === "object" && envelope.data !== null && !Array.isArray(envelope.data) ? envelope.data : envelope;
-  const accessToken = readString2(inner, ["accessToken", "access_token"]) ?? "";
-  const refreshToken2 = readString2(inner, ["refreshToken", "refresh_token"]);
+  const accessToken = readString3(inner, ["accessToken", "access_token"]) ?? "";
+  const refreshToken2 = readString3(inner, ["refreshToken", "refresh_token"]);
   const expiresAt = parseClineTimestamp(inner.expiresAt ?? inner.expires_at ?? inner.expire_time);
   const userInfo = typeof inner.userInfo === "object" && inner.userInfo !== null && !Array.isArray(inner.userInfo) ? inner.userInfo : void 0;
-  const accountId = userInfo === void 0 ? readString2(inner, ["accountId", "account_id"]) : readString2(userInfo, ["clineUserId", "accountId"]) ?? readString2(inner, ["accountId", "account_id"]);
-  const email = userInfo === void 0 ? readString2(inner, ["email"]) : readString2(userInfo, ["email"]) ?? readString2(inner, ["email"]);
-  const firstName = userInfo === void 0 ? void 0 : readString2(userInfo, ["firstName"]);
-  const lastName = userInfo === void 0 ? void 0 : readString2(userInfo, ["lastName"]);
+  const accountId = userInfo === void 0 ? readString3(inner, ["accountId", "account_id"]) : readString3(userInfo, ["clineUserId", "accountId"]) ?? readString3(inner, ["accountId", "account_id"]);
+  const email = userInfo === void 0 ? readString3(inner, ["email"]) : readString3(userInfo, ["email"]) ?? readString3(inner, ["email"]);
+  const firstName = userInfo === void 0 ? void 0 : readString3(userInfo, ["firstName"]);
+  const lastName = userInfo === void 0 ? void 0 : readString3(userInfo, ["lastName"]);
   const displayName = [firstName, lastName].filter((part) => part !== void 0).join(" ").trim();
   return {
     accessToken,
@@ -45764,13 +46295,13 @@ var LOOMY = {
 // vendor/channel-pack/src/loomy-auth.ts
 import { Service } from "@deepseek-ai/cordis";
 import { LlmError as LlmError12 } from "@deepseek-ai/dsh-llm";
-import { credentialRef as credentialRef2 } from "@deepseek-ai/dsh-credentials";
+import { credentialRef as credentialRef3 } from "@deepseek-ai/dsh-credentials";
 
 // vendor/channel-pack/src/loomy-oauth.ts
-import { randomUUID as randomUUID3 } from "node:crypto";
+import { randomUUID as randomUUID4 } from "node:crypto";
 
 // vendor/channel-pack/src/loomy-sign.ts
-import { createHash as createHash5, createHmac, randomUUID as randomUUID2 } from "node:crypto";
+import { createHash as createHash5, createHmac, randomUUID as randomUUID3 } from "node:crypto";
 function loomyContentMd5(body) {
   if (body.length === 0) return "";
   return createHash5("md5").update(body, "utf8").digest("base64");
@@ -45812,7 +46343,7 @@ function buildLoomySigningString(options) {
 }
 function loomyAuthHeaders(options) {
   const date = (/* @__PURE__ */ new Date()).toUTCString();
-  const nonce = randomUUID2();
+  const nonce = randomUUID3();
   const contentType = options.contentType ?? "application/json";
   const body = options.body ?? "";
   const stringToSign = buildLoomySigningString({ ...options, contentType, body, date, nonce });
@@ -45840,7 +46371,7 @@ function buildLoomyAccountBody(product, param) {
       devid: "web",
       // ⚠️ 硬编码 macOS：客户端在 Windows 上发的也是这个值，照抄不要改。
       ua: "Loomy|Desktop|Electron|macOS",
-      traceid: randomUUID3().replace(/-/g, "")
+      traceid: randomUUID4().replace(/-/g, "")
     },
     param
   };
@@ -45973,7 +46504,7 @@ async function bindLoomySkip(rcode, product, fetcher = fetch) {
 
 // vendor/channel-pack/src/loomy-wechat-login.ts
 import { createServer } from "node:http";
-import { randomUUID as randomUUID4 } from "node:crypto";
+import { randomUUID as randomUUID5 } from "node:crypto";
 
 // vendor/channel-pack/src/loomy-wechat.ts
 var LOOMY_WECHAT_APP_ID = "wx18d60be432287cf8";
@@ -46127,7 +46658,7 @@ async function startLoomyWechatLoginFlow(options) {
     settled = true;
     rejectResult(error);
   };
-  state.uuid = await fetchLoomyWechatUuid(randomUUID4(), fetcher);
+  state.uuid = await fetchLoomyWechatUuid(randomUUID5(), fetcher);
   const server = createServer((request2, response) => {
     void handleRequest(request2, response, {
       state,
@@ -46464,7 +46995,7 @@ async function tryRequestLoomy(credential, product, path2, init, fetcher) {
   }
   return { ok: true, data: envelope.data };
 }
-function readNumber(value) {
+function readNumber2(value) {
   const parsed = Number(value);
   return Number.isFinite(parsed) ? parsed : void 0;
 }
@@ -46477,17 +47008,17 @@ async function fetchLoomyCreditDetail(credential, product, fetcher = fetch) {
     fetcher
   );
   if (!result.ok) return null;
-  const permanent = readNumber(result.data?.balance);
-  const daily = readNumber(result.data?.dailyBalance);
-  const available2 = readNumber(result.data?.availableBalance);
+  const permanent = readNumber2(result.data?.balance);
+  const daily = readNumber2(result.data?.dailyBalance);
+  const available2 = readNumber2(result.data?.availableBalance);
   if (permanent === void 0) return null;
   const total = available2 ?? permanent + (daily ?? 0);
   return {
     permanent,
     daily: daily ?? 0,
     total,
-    dailyQuota: readNumber(result.data?.dailyQuota),
-    dailyConsumed: readNumber(result.data?.dailyConsumed),
+    dailyQuota: readNumber2(result.data?.dailyQuota),
+    dailyConsumed: readNumber2(result.data?.dailyConsumed),
     dailyCycleDate: typeof result.data?.dailyCycleDate === "string" ? result.data.dailyCycleDate : void 0
   };
 }
@@ -46528,8 +47059,8 @@ async function claimLoomyDailyQuota(credential, product, fetcher = fetch) {
   if (!result.ok) {
     return { kind: "failed", code: -1, message: result.message };
   }
-  const dailyQuota = readNumber(result.data?.dailyQuota);
-  const dailyBalance = readNumber(result.data?.dailyBalance);
+  const dailyQuota = readNumber2(result.data?.dailyQuota);
+  const dailyBalance = readNumber2(result.data?.dailyBalance);
   const alreadyProcessed = result.data?.alreadyProcessed === true;
   if (alreadyProcessed) {
     return {
@@ -46537,7 +47068,7 @@ async function claimLoomyDailyQuota(credential, product, fetcher = fetch) {
       message: dailyQuota === void 0 ? "\u4ECA\u65E5\u989D\u5EA6\u5DF2\u521D\u59CB\u5316" : `\u4ECA\u65E5\u989D\u5EA6\u5DF2\u521D\u59CB\u5316\uFF08\u6BCF\u65E5 ${dailyBalance ?? 0}/${dailyQuota}\uFF09`
     };
   }
-  const dailyConsumed = readNumber(result.data?.dailyConsumed);
+  const dailyConsumed = readNumber2(result.data?.dailyConsumed);
   const granted = dailyQuota !== void 0 && dailyConsumed !== void 0 ? Math.max(0, dailyQuota - dailyConsumed) : dailyQuota ?? 0;
   return { kind: "claimed", credit: granted, streakDays: 0, isStreakDay: false };
 }
@@ -46936,7 +47467,7 @@ var LoomyAuth = class extends Service {
       login.nickname
     );
     const refName = flowOptions.refName ?? this.credentialRefName;
-    const ref = credentialRef2(refName);
+    const ref = credentialRef3(refName);
     await this.ctx.credentials.set(ref, JSON.stringify(credential));
     this.lastRefreshError = void 0;
     try {
@@ -46963,7 +47494,7 @@ var LoomyAuth = class extends Service {
     const result = await loginLoomyBySmsCode(phone, code, msgid, this.product, this.fetchImpl);
     const credential = this.buildCredential(result.session, result.userid, phone);
     const refName = flowOptions.refName ?? this.credentialRefName;
-    const ref = credentialRef2(refName);
+    const ref = credentialRef3(refName);
     await this.ctx.credentials.set(ref, JSON.stringify(credential));
     this.lastRefreshError = void 0;
     try {
@@ -46998,7 +47529,7 @@ var LoomyAuth = class extends Service {
   }
   /** 解析当前单凭据（默认 ref）。 */
   async resolveDefaultCredential() {
-    const resolved = await this.ctx.credentials.resolve(credentialRef2(this.credentialRefName));
+    const resolved = await this.ctx.credentials.resolve(credentialRef3(this.credentialRefName));
     return resolved === void 0 ? void 0 : parseCredential(resolved.value);
   }
   /** 只读登录状态。 */
@@ -47054,7 +47585,7 @@ var LoomyAuth = class extends Service {
    *   账号池有效期，避免把“没验证到”伪装成“已验证”。
    */
   async refreshAccountCredential(refName, pool, accountId, signal) {
-    const ref = credentialRef2(refName);
+    const ref = credentialRef3(refName);
     const resolved = await this.ctx.credentials.resolve(ref);
     if (!resolved) throw new Error("\u51ED\u636E\u672A\u914D\u7F6E");
     const credential = parseCredential(resolved.value);
@@ -47206,7 +47737,7 @@ var LoomyAuth = class extends Service {
   async refreshAll(pool) {
     const accounts = await pool.listAccounts(this.product.id);
     for (const entry of accounts) {
-      const ref = credentialRef2(entry.credentialRef);
+      const ref = credentialRef3(entry.credentialRef);
       let credential;
       try {
         const resolved = await this.ctx.credentials.resolve(ref);
@@ -47251,7 +47782,7 @@ var LoomyAuth = class extends Service {
   /** 登出：清除默认单凭据。 */
   async logout() {
     this.active = false;
-    await this.ctx.credentials.unset(credentialRef2(this.credentialRefName));
+    await this.ctx.credentials.unset(credentialRef3(this.credentialRefName));
     this.lastRefreshError = void 0;
   }
   /**
@@ -48179,12 +48710,12 @@ function registerRaccoonLlm(ctx, options) {
 
 // vendor/channel-pack/src/service.ts
 import { Service as Service2 } from "@deepseek-ai/cordis";
-import { credentialRef as credentialRef3 } from "@deepseek-ai/dsh-credentials";
+import { credentialRef as credentialRef4 } from "@deepseek-ai/dsh-credentials";
 
 // vendor/channel-pack/src/login.ts
 import { createServer as createServer2 } from "node:http";
 import { spawn } from "node:child_process";
-import { getRandomValues, randomUUID as randomUUID5, randomBytes as randomBytes6 } from "node:crypto";
+import { getRandomValues, randomUUID as randomUUID6, randomBytes as randomBytes6 } from "node:crypto";
 
 // vendor/channel-pack/src/oauth.ts
 import { createHash as createHash6, randomBytes as randomBytes5 } from "node:crypto";
@@ -49169,7 +49700,7 @@ function startCallbackServer(ticketId, secret, options) {
   });
 }
 async function runLoginFlow(options = {}) {
-  const ticketId = randomUUID5();
+  const ticketId = randomUUID6();
   const secret = generateRandomSecret();
   const { port, server, result } = await startCallbackServer(ticketId, secret, options);
   const { loginUrl } = buildLoginUrl(port, ticketId);
@@ -49445,7 +49976,7 @@ var CodeArtsAuth = class extends Service2 {
   }
   /** 读取某个凭据 ref 下的当前凭据；缺失或不可解析时 undefined。 */
   async readCredential(refName) {
-    const resolved = await this.ctx.credentials.resolve(credentialRef3(refName));
+    const resolved = await this.ctx.credentials.resolve(credentialRef4(refName));
     if (!resolved) return void 0;
     return parseCredential2(resolved.value);
   }
@@ -49497,7 +50028,7 @@ var CodeArtsAuth = class extends Service2 {
    */
   async persistLogin(flow, options = {}) {
     const refName = options.refName ?? CODEARTS_CREDENTIAL_REF;
-    const ref = credentialRef3(refName);
+    const ref = credentialRef4(refName);
     await this.ctx.credentials.set(ref, flow.access);
     if (options.pool) {
       void this.refreshModels(options.pool).catch(() => {
@@ -49547,7 +50078,7 @@ var CodeArtsAuth = class extends Service2 {
    */
   async refreshAccountCredential(refName, pool, accountId) {
     await this.queueFor(refName).run(async () => {
-      const ref = credentialRef3(refName);
+      const ref = credentialRef4(refName);
       const credential = await this.readCredential(refName);
       if (credential === void 0) throw new Error("\u51ED\u636E\u672A\u914D\u7F6E");
       if (!isCodeArtsRefreshable(credential)) throw new Error("\u65E0 refresh_token\uFF0C\u8BF7\u91CD\u65B0\u767B\u5F55");
@@ -49649,7 +50180,7 @@ var CodeArtsAuth = class extends Service2 {
   async refreshAll(pool) {
     const accounts = await pool.listAccounts("codearts");
     for (const entry of accounts) {
-      const ref = credentialRef3(entry.credentialRef);
+      const ref = credentialRef4(entry.credentialRef);
       let credential;
       try {
         const resolved = await this.ctx.credentials.resolve(ref);
@@ -49762,7 +50293,7 @@ var CodeArtsAuth = class extends Service2 {
    */
   async firstUsableCredential(pool) {
     for (const entry of pool.listAccountsByProvider("codearts")) {
-      const resolved = await this.ctx.credentials.resolve(credentialRef3(entry.credentialRef));
+      const resolved = await this.ctx.credentials.resolve(credentialRef4(entry.credentialRef));
       if (!resolved) continue;
       const credential = parseCredential2(resolved.value);
       if (credential?.access_key_id && credential.secret_access_key) return credential;
@@ -49773,7 +50304,7 @@ var CodeArtsAuth = class extends Service2 {
 
 // vendor/channel-pack/src/buddy-auth.ts
 import { Service as Service3 } from "@deepseek-ai/cordis";
-import { credentialRef as credentialRef4 } from "@deepseek-ai/dsh-credentials";
+import { credentialRef as credentialRef5 } from "@deepseek-ai/dsh-credentials";
 
 // vendor/channel-pack/src/buddy-oauth.ts
 function responseCode(body) {
@@ -50150,7 +50681,7 @@ var BuddyAuth = class extends Service3 {
   /** 运行登录流程并持久化凭据。 */
   async login(flowOptions = {}) {
     this.active = true;
-    const ref = flowOptions.refName ? credentialRef4(flowOptions.refName) : credentialRef4(this.credentialRefName);
+    const ref = flowOptions.refName ? credentialRef5(flowOptions.refName) : credentialRef5(this.credentialRefName);
     const flow = await runBuddyLoginFlow({
       ...this.options.fetcher !== void 0 ? { fetcher: this.options.fetcher } : {},
       ...flowOptions,
@@ -50189,7 +50720,7 @@ var BuddyAuth = class extends Service3 {
    */
   async saveCredential(credentialJson, refName, accountId, pool) {
     this.active = true;
-    const ref = credentialRef4(refName);
+    const ref = credentialRef5(refName);
     await this.ctx.credentials.set(ref, credentialJson);
     this.refreshTokenInvalid = false;
     this.lastRefreshError = void 0;
@@ -50205,7 +50736,7 @@ var BuddyAuth = class extends Service3 {
   }
   /** 报告凭据是否已配置、过期时间、是否可刷新以及最近刷新错误。 */
   async status() {
-    const ref = credentialRef4(this.credentialRefName);
+    const ref = credentialRef5(this.credentialRefName);
     const info = await this.ctx.credentials.describe(ref);
     if (!info.configured) return { configured: false, refreshable: false };
     let expiresAt;
@@ -50228,7 +50759,7 @@ var BuddyAuth = class extends Service3 {
   }
   /** 静默续期：refresh_token 换取；无 refresh_token 时明确报错（由命令提示重新登录）。 */
   async refresh() {
-    const ref = credentialRef4(this.credentialRefName);
+    const ref = credentialRef5(this.credentialRefName);
     const resolved = await this.ctx.credentials.resolve(ref);
     if (!resolved) throw new Error("\u672A\u914D\u7F6E\u51ED\u636E\uFF0C\u8BF7\u5148\u767B\u5F55");
     const credential = parseCredential3(resolved.value);
@@ -50282,7 +50813,7 @@ var BuddyAuth = class extends Service3 {
    * 只更新凭据会让「已过期」的红字在续期成功后依然挂着，用户无处自救。
    */
   async refreshAccountCredential(refName, pool, accountId) {
-    const ref = credentialRef4(refName);
+    const ref = credentialRef5(refName);
     const resolved = await this.ctx.credentials.resolve(ref);
     if (!resolved) throw new Error("\u51ED\u636E\u672A\u914D\u7F6E");
     const credential = parseCredential3(resolved.value);
@@ -50326,7 +50857,7 @@ var BuddyAuth = class extends Service3 {
     for (const entry of accounts) {
       if (!entry.refreshable) continue;
       try {
-        const ref = credentialRef4(entry.credentialRef);
+        const ref = credentialRef5(entry.credentialRef);
         const resolved = await this.ctx.credentials.resolve(ref);
         if (!resolved) {
           await pool.updateAccount(entry.id, { refreshable: false });
@@ -50370,7 +50901,7 @@ var BuddyAuth = class extends Service3 {
   async logout() {
     this.active = false;
     this.scheduler.stop();
-    await this.ctx.credentials.unset(credentialRef4(this.credentialRefName));
+    await this.ctx.credentials.unset(credentialRef5(this.credentialRefName));
   }
   /** 停止刷新调度（不清理凭据）。 */
   stop() {
@@ -50379,7 +50910,7 @@ var BuddyAuth = class extends Service3 {
   }
   /** 启动时若已有可刷新凭据则安排续期（由 apply 调用）。 */
   scheduleRefresh() {
-    void this.ctx.credentials.resolve(credentialRef4(this.credentialRefName)).then((resolved) => {
+    void this.ctx.credentials.resolve(credentialRef5(this.credentialRefName)).then((resolved) => {
       if (!resolved) return;
       const credential = parseCredential3(resolved.value);
       if (!credential || !isRefreshable(credential)) return;
@@ -50389,7 +50920,7 @@ var BuddyAuth = class extends Service3 {
   }
   /** 从存储重载凭据，返回是否已过期（供 UI 判断是否需要提示重新登录）。 */
   async checkExpired() {
-    const resolved = await this.ctx.credentials.resolve(credentialRef4(this.credentialRefName));
+    const resolved = await this.ctx.credentials.resolve(credentialRef5(this.credentialRefName));
     if (!resolved) return true;
     const credential = parseCredential3(resolved.value);
     return credential === void 0 ? true : isExpired(credential);
@@ -50410,7 +50941,7 @@ var BuddyAuth = class extends Service3 {
       const available2 = await pool.getAvailableAccount(this.product.id, "");
       if (available2) return fetchModels(available2.credential, this.fetchImpl, void 0, this.product);
     }
-    const resolved = await this.ctx.credentials.resolve(credentialRef4(this.credentialRefName));
+    const resolved = await this.ctx.credentials.resolve(credentialRef5(this.credentialRefName));
     if (!resolved) return [];
     const credential = parseCredential3(resolved.value);
     if (!credential) return [];
@@ -50434,13 +50965,13 @@ function createPoolRefresh(pool, productId, auth) {
 
 // vendor/channel-pack/src/lobsterai-auth.ts
 import { Service as Service4 } from "@deepseek-ai/cordis";
-import { credentialRef as credentialRef5 } from "@deepseek-ai/dsh-credentials";
+import { credentialRef as credentialRef6 } from "@deepseek-ai/dsh-credentials";
 
 // vendor/channel-pack/src/lobsterai-oauth.ts
 import { createServer as createServer3 } from "node:http";
-import { randomUUID as randomUUID6 } from "node:crypto";
+import { randomUUID as randomUUID7 } from "node:crypto";
 function createLobsteraiLoginSession(nowMs = Date.now()) {
-  return { uuid: randomUUID6(), firstKeyfrom: String(nowMs) };
+  return { uuid: randomUUID7(), firstKeyfrom: String(nowMs) };
 }
 function buildLobsteraiLoginUrl(port, state, product) {
   const redirectUri = `http://127.0.0.1:${port}${LOBSTERAI_CALLBACK_PATH}`;
@@ -50508,7 +51039,7 @@ async function startLobsteraiLoginFlow(options) {
   const fetcher = options.fetcher ?? fetch;
   const { product, clientVersion } = options;
   const session = createLobsteraiLoginSession();
-  const state = randomUUID6();
+  const state = randomUUID7();
   let resolveResult;
   let rejectResult;
   const result = new Promise((resolve2, reject) => {
@@ -50610,7 +51141,7 @@ function parseCredential4(value) {
 var LobsteraiAuth = class extends Service4 {
   constructor(ctx, options = {}) {
     const product = options.product ?? LOBSTERAI;
-    super(ctx, options.serviceName ?? `${product.id}Auth`);
+    super(ctx, options.serviceName ?? `our-free-model:${product.id}Auth`);
     this.options = options;
     this.product = product;
     this.credentialRefName = this.product.defaultCredentialRef;
@@ -50702,7 +51233,7 @@ var LobsteraiAuth = class extends Service4 {
    * 两条路径的差别只在「何时返回 loginUrl」，落库逻辑必须完全一致。
    */
   async persistLogin(flow, flowOptions = {}) {
-    const ref = flowOptions.refName ? credentialRef5(flowOptions.refName) : credentialRef5(this.credentialRefName);
+    const ref = flowOptions.refName ? credentialRef6(flowOptions.refName) : credentialRef6(this.credentialRefName);
     await this.ctx.credentials.set(ref, flow.access);
     this.refreshTokenInvalid = false;
     this.lastRefreshError = void 0;
@@ -50738,7 +51269,7 @@ var LobsteraiAuth = class extends Service4 {
    */
   async loginWithCode(code, session, options = {}) {
     this.active = true;
-    const ref = options.refName ? credentialRef5(options.refName) : credentialRef5(this.credentialRefName);
+    const ref = options.refName ? credentialRef6(options.refName) : credentialRef6(this.credentialRefName);
     const clientVersion = await this.resolveClientVersion();
     const credential = await exchangeLobsteraiAuthCode(
       code,
@@ -50775,7 +51306,7 @@ var LobsteraiAuth = class extends Service4 {
   }
   /** 报告凭据是否已配置、过期时间、是否可刷新以及最近刷新错误。 */
   async status() {
-    const ref = credentialRef5(this.credentialRefName);
+    const ref = credentialRef6(this.credentialRefName);
     const info = await this.ctx.credentials.describe(ref);
     if (!info.configured) return { configured: false, refreshable: false };
     let expiresAt;
@@ -50805,7 +51336,7 @@ var LobsteraiAuth = class extends Service4 {
    * - 其余错误（网络抖动、5xx、429）→ 抛普通 Error，走调度器的可重试路径。
    */
   async refresh() {
-    const ref = credentialRef5(this.credentialRefName);
+    const ref = credentialRef6(this.credentialRefName);
     const resolved = await this.ctx.credentials.resolve(ref);
     if (!resolved) throw new Error("\u672A\u914D\u7F6E\u51ED\u636E\uFF0C\u8BF7\u5148\u767B\u5F55");
     const credential = parseCredential4(resolved.value);
@@ -50842,7 +51373,7 @@ var LobsteraiAuth = class extends Service4 {
    *   否则只能按凭据内容反查（代价高，且反查会跳过已停用账号）。
    */
   async refreshAccountCredential(refName, pool, accountId) {
-    const ref = credentialRef5(refName);
+    const ref = credentialRef6(refName);
     const resolved = await this.ctx.credentials.resolve(ref);
     if (!resolved) throw new Error("\u51ED\u636E\u672A\u914D\u7F6E");
     const credential = parseCredential4(resolved.value);
@@ -50896,7 +51427,7 @@ var LobsteraiAuth = class extends Service4 {
     }
     for (const entry of entries) {
       try {
-        const resolved = await this.ctx.credentials.resolve(credentialRef5(entry.credentialRef));
+        const resolved = await this.ctx.credentials.resolve(credentialRef6(entry.credentialRef));
         if (!resolved) continue;
         const credential = parseCredential4(resolved.value);
         if (credential === void 0) continue;
@@ -50968,7 +51499,7 @@ var LobsteraiAuth = class extends Service4 {
     for (const entry of accounts) {
       if (!entry.refreshable) continue;
       try {
-        const ref = credentialRef5(entry.credentialRef);
+        const ref = credentialRef6(entry.credentialRef);
         const resolved = await this.ctx.credentials.resolve(ref);
         if (!resolved) {
           await pool.updateAccount(entry.id, { refreshable: false });
@@ -51012,7 +51543,7 @@ var LobsteraiAuth = class extends Service4 {
   async logout() {
     this.active = false;
     this.scheduler.stop();
-    await this.ctx.credentials.unset(credentialRef5(this.credentialRefName));
+    await this.ctx.credentials.unset(credentialRef6(this.credentialRefName));
   }
   /** 停止刷新调度（不清理凭据）。 */
   stop() {
@@ -51021,7 +51552,7 @@ var LobsteraiAuth = class extends Service4 {
   }
   /** 启动时若已有可刷新凭据则安排续期（由 apply 调用）。 */
   scheduleRefresh() {
-    void this.ctx.credentials.resolve(credentialRef5(this.credentialRefName)).then((resolved) => {
+    void this.ctx.credentials.resolve(credentialRef6(this.credentialRefName)).then((resolved) => {
       if (!resolved) return;
       const credential = parseCredential4(resolved.value);
       if (!credential || !isLobsteraiRefreshable(credential)) return;
@@ -51031,7 +51562,7 @@ var LobsteraiAuth = class extends Service4 {
   }
   /** 从存储重载凭据，返回是否已过期（供 UI 判断是否需要提示重新登录）。 */
   async checkExpired() {
-    const resolved = await this.ctx.credentials.resolve(credentialRef5(this.credentialRefName));
+    const resolved = await this.ctx.credentials.resolve(credentialRef6(this.credentialRefName));
     if (!resolved) return true;
     const credential = parseCredential4(resolved.value);
     return credential === void 0 ? true : isLobsteraiExpired(credential);
@@ -51043,7 +51574,7 @@ var LobsteraiAuth = class extends Service4 {
    * 按账号 id 解析，不受 `enabled` 限制）。
    */
   async resolveStoredCredential() {
-    const resolved = await this.ctx.credentials.resolve(credentialRef5(this.credentialRefName));
+    const resolved = await this.ctx.credentials.resolve(credentialRef6(this.credentialRefName));
     if (!resolved) return void 0;
     return parseCredential4(resolved.value);
   }
@@ -51082,7 +51613,7 @@ var LobsteraiAuth = class extends Service4 {
 
 // vendor/channel-pack/src/qoder-auth.ts
 import { Service as Service5 } from "@deepseek-ai/cordis";
-import { credentialRef as credentialRef6 } from "@deepseek-ai/dsh-credentials";
+import { credentialRef as credentialRef7 } from "@deepseek-ai/dsh-credentials";
 
 // vendor/channel-pack/src/qoder-oauth.ts
 function sleep2(ms, signal) {
@@ -51289,7 +51820,7 @@ var QoderAuth = class extends Service5 {
    * 两条路径的差别只在「何时返回 loginUrl」，落库逻辑必须完全一致。
    */
   async persistLogin(flow, flowOptions = {}) {
-    const ref = flowOptions.refName ? credentialRef6(flowOptions.refName) : credentialRef6(this.credentialRefName);
+    const ref = flowOptions.refName ? credentialRef7(flowOptions.refName) : credentialRef7(this.credentialRefName);
     await this.ctx.credentials.set(ref, flow.access);
     this.refreshTokenInvalid = false;
     this.lastRefreshError = void 0;
@@ -51317,7 +51848,7 @@ var QoderAuth = class extends Service5 {
   }
   /** 报告凭据是否已配置、过期时间、是否可刷新以及最近刷新错误。 */
   async status() {
-    const ref = credentialRef6(this.credentialRefName);
+    const ref = credentialRef7(this.credentialRefName);
     const info = await this.ctx.credentials.describe(ref);
     if (!info.configured) return { configured: false, refreshable: false };
     let expiresAt;
@@ -51347,7 +51878,7 @@ var QoderAuth = class extends Service5 {
    * - 其余错误（网络抖动、5xx、429）→ 抛普通 Error，走调度器的可重试路径。
    */
   async refresh() {
-    const ref = credentialRef6(this.credentialRefName);
+    const ref = credentialRef7(this.credentialRefName);
     const resolved = await this.ctx.credentials.resolve(ref);
     if (!resolved) throw new Error("\u672A\u914D\u7F6E\u51ED\u636E\uFF0C\u8BF7\u5148\u767B\u5F55");
     const credential = parseCredential5(resolved.value);
@@ -51384,7 +51915,7 @@ var QoderAuth = class extends Service5 {
    *   否则只能按凭据内容反查（代价高，且反查会跳过已停用账号）。
    */
   async refreshAccountCredential(refName, pool, accountId) {
-    const ref = credentialRef6(refName);
+    const ref = credentialRef7(refName);
     const resolved = await this.ctx.credentials.resolve(ref);
     if (!resolved) throw new Error("\u51ED\u636E\u672A\u914D\u7F6E");
     const credential = parseCredential5(resolved.value);
@@ -51459,7 +51990,7 @@ var QoderAuth = class extends Service5 {
     for (const entry of accounts) {
       if (!entry.refreshable) continue;
       try {
-        const ref = credentialRef6(entry.credentialRef);
+        const ref = credentialRef7(entry.credentialRef);
         const resolved = await this.ctx.credentials.resolve(ref);
         if (!resolved) {
           await pool.updateAccount(entry.id, { refreshable: false });
@@ -51504,7 +52035,7 @@ var QoderAuth = class extends Service5 {
   async logout() {
     this.active = false;
     this.scheduler.stop();
-    await this.ctx.credentials.unset(credentialRef6(this.credentialRefName));
+    await this.ctx.credentials.unset(credentialRef7(this.credentialRefName));
   }
   /** 停止刷新调度（不清理凭据）。 */
   stop() {
@@ -51513,7 +52044,7 @@ var QoderAuth = class extends Service5 {
   }
   /** 启动时若已有可刷新凭据则安排续期（由 apply 调用）。 */
   scheduleRefresh() {
-    void this.ctx.credentials.resolve(credentialRef6(this.credentialRefName)).then((resolved) => {
+    void this.ctx.credentials.resolve(credentialRef7(this.credentialRefName)).then((resolved) => {
       if (!resolved) return;
       const credential = parseCredential5(resolved.value);
       if (!credential || !isQoderRefreshable(credential)) return;
@@ -51523,7 +52054,7 @@ var QoderAuth = class extends Service5 {
   }
   /** 从存储重载凭据，返回是否已过期（供 UI 判断是否需要提示重新登录）。 */
   async checkExpired() {
-    const resolved = await this.ctx.credentials.resolve(credentialRef6(this.credentialRefName));
+    const resolved = await this.ctx.credentials.resolve(credentialRef7(this.credentialRefName));
     if (!resolved) return true;
     const credential = parseCredential5(resolved.value);
     return credential === void 0 ? true : isQoderExpired(credential);
@@ -51534,7 +52065,7 @@ var QoderAuth = class extends Service5 {
    * 供 e2e 探针与 `account-probe` 使用。
    */
   async resolveStoredCredential() {
-    const resolved = await this.ctx.credentials.resolve(credentialRef6(this.credentialRefName));
+    const resolved = await this.ctx.credentials.resolve(credentialRef7(this.credentialRefName));
     if (!resolved) return void 0;
     return parseCredential5(resolved.value);
   }
@@ -51542,7 +52073,7 @@ var QoderAuth = class extends Service5 {
 
 // vendor/channel-pack/src/trae-auth.ts
 import { Service as Service6 } from "@deepseek-ai/cordis";
-import { credentialRef as credentialRef7 } from "@deepseek-ai/dsh-credentials";
+import { credentialRef as credentialRef8 } from "@deepseek-ai/dsh-credentials";
 
 // vendor/channel-pack/src/trae-oauth.ts
 import { createServer as createServer4 } from "node:http";
@@ -52026,7 +52557,7 @@ var TraeAuth = class _TraeAuth extends Service6 {
    * 持久化一次登录结果。
    */
   async persistLogin(flow, flowOptions = {}) {
-    const ref = flowOptions.refName ? credentialRef7(flowOptions.refName) : credentialRef7(this.credentialRefName);
+    const ref = flowOptions.refName ? credentialRef8(flowOptions.refName) : credentialRef8(this.credentialRefName);
     await this.ctx.credentials.set(ref, flow.access);
     this.refreshTokenInvalid = false;
     this.lastRefreshError = void 0;
@@ -52058,7 +52589,7 @@ var TraeAuth = class _TraeAuth extends Service6 {
   }
   /** 报告凭据状态。 */
   async status() {
-    const ref = credentialRef7(this.credentialRefName);
+    const ref = credentialRef8(this.credentialRefName);
     const info = await this.ctx.credentials.describe(ref);
     if (!info.configured) return { configured: false, refreshable: false };
     let expiresAt;
@@ -52087,7 +52618,7 @@ var TraeAuth = class _TraeAuth extends Service6 {
    * - 其余错误（网络抖动、5xx、429）→ 抛普通 Error，走可重试路径
    */
   async refresh() {
-    const ref = credentialRef7(this.credentialRefName);
+    const ref = credentialRef8(this.credentialRefName);
     const resolved = await this.ctx.credentials.resolve(ref);
     if (!resolved) throw new Error("\u672A\u914D\u7F6E\u51ED\u636E\uFF0C\u8BF7\u5148\u767B\u5F55");
     const credential = parseCredential6(resolved.value);
@@ -52125,7 +52656,7 @@ var TraeAuth = class _TraeAuth extends Service6 {
    *   否则只能按凭据内容反查（代价高，且反查会跳过已停用账号）。
    */
   async refreshAccountCredential(refName, pool, accountId) {
-    const ref = credentialRef7(refName);
+    const ref = credentialRef8(refName);
     const resolved = await this.ctx.credentials.resolve(ref);
     if (!resolved) throw new Error("\u51ED\u636E\u672A\u914D\u7F6E");
     const credential = parseCredential6(resolved.value);
@@ -52204,7 +52735,7 @@ var TraeAuth = class _TraeAuth extends Service6 {
     for (const entry of accounts) {
       if (!entry.refreshable) continue;
       try {
-        const ref = credentialRef7(entry.credentialRef);
+        const ref = credentialRef8(entry.credentialRef);
         const resolved = await this.ctx.credentials.resolve(ref);
         if (!resolved) {
           await pool.updateAccount(entry.id, { refreshable: false });
@@ -52277,7 +52808,7 @@ var TraeAuth = class _TraeAuth extends Service6 {
     }
     for (const entry of entries) {
       try {
-        const ref = credentialRef7(entry.credentialRef);
+        const ref = credentialRef8(entry.credentialRef);
         const resolved = await this.ctx.credentials.resolve(ref);
         if (!resolved) continue;
         let credential = parseCredential6(resolved.value);
@@ -52334,7 +52865,7 @@ var TraeAuth = class _TraeAuth extends Service6 {
   async logout() {
     this.active = false;
     this.scheduler.stop();
-    await this.ctx.credentials.unset(credentialRef7(this.credentialRefName));
+    await this.ctx.credentials.unset(credentialRef8(this.credentialRefName));
     this.modelsCache = void 0;
   }
   /** 停止刷新调度（不清理凭据）。 */
@@ -52344,7 +52875,7 @@ var TraeAuth = class _TraeAuth extends Service6 {
   }
   /** 启动时若已有可刷新凭据则安排续期。 */
   scheduleRefresh() {
-    void this.ctx.credentials.resolve(credentialRef7(this.credentialRefName)).then((resolved) => {
+    void this.ctx.credentials.resolve(credentialRef8(this.credentialRefName)).then((resolved) => {
       if (!resolved) return;
       const credential = parseCredential6(resolved.value);
       if (!credential || !isTraeRefreshable(credential)) return;
@@ -52354,7 +52885,7 @@ var TraeAuth = class _TraeAuth extends Service6 {
   }
   /** 从存储重载凭据，返回是否已过期。 */
   async checkExpired() {
-    const resolved = await this.ctx.credentials.resolve(credentialRef7(this.credentialRefName));
+    const resolved = await this.ctx.credentials.resolve(credentialRef8(this.credentialRefName));
     if (!resolved) return true;
     const credential = parseCredential6(resolved.value);
     return credential === void 0 ? true : isTraeExpired(credential);
@@ -52391,7 +52922,7 @@ var TraeAuth = class _TraeAuth extends Service6 {
       if (available2) credential = available2.credential;
     }
     if (credential === void 0) {
-      const resolved = await this.ctx.credentials.resolve(credentialRef7(this.credentialRefName));
+      const resolved = await this.ctx.credentials.resolve(credentialRef8(this.credentialRefName));
       if (!resolved) return [];
       credential = parseCredential6(resolved.value);
       if (credential === void 0) return [];
@@ -52456,7 +52987,7 @@ var TraeAuth = class _TraeAuth extends Service6 {
 
 // vendor/channel-pack/src/cline-auth.ts
 import { Service as Service7 } from "@deepseek-ai/cordis";
-import { credentialRef as credentialRef8 } from "@deepseek-ai/dsh-credentials";
+import { credentialRef as credentialRef9 } from "@deepseek-ai/dsh-credentials";
 
 // vendor/channel-pack/src/cline-oauth.ts
 var CLINE_HTTP_TIMEOUT_MS = 3e4;
@@ -52761,7 +53292,7 @@ var ClineAuth = class extends Service7 {
    * 两条路径的差别只在「何时返回 loginUrl」，落库逻辑必须完全一致。
    */
   async persistLogin(flow, flowOptions = {}) {
-    const ref = flowOptions.refName ? credentialRef8(flowOptions.refName) : credentialRef8(this.credentialRefName);
+    const ref = flowOptions.refName ? credentialRef9(flowOptions.refName) : credentialRef9(this.credentialRefName);
     await this.ctx.credentials.set(ref, flow.access);
     this.refreshTokenInvalid = false;
     this.lastRefreshError = void 0;
@@ -52790,7 +53321,7 @@ var ClineAuth = class extends Service7 {
   }
   /** 报告凭据是否已配置、过期时间、是否可刷新以及最近刷新错误。 */
   async status() {
-    const ref = credentialRef8(this.credentialRefName);
+    const ref = credentialRef9(this.credentialRefName);
     const info = await this.ctx.credentials.describe(ref);
     if (!info.configured) return { configured: false, refreshable: false };
     let expiresAt;
@@ -52820,7 +53351,7 @@ var ClineAuth = class extends Service7 {
    * - 其余错误（网络抖动、5xx、429）→ 抛普通 Error，走调度器的可重试路径。
    */
   async refresh() {
-    const ref = credentialRef8(this.credentialRefName);
+    const ref = credentialRef9(this.credentialRefName);
     const resolved = await this.ctx.credentials.resolve(ref);
     if (!resolved) throw new Error("\u672A\u914D\u7F6E\u51ED\u636E\uFF0C\u8BF7\u5148\u767B\u5F55");
     const credential = parseCredential7(resolved.value);
@@ -52862,7 +53393,7 @@ var ClineAuth = class extends Service7 {
    *   否则只能按凭据内容反查（代价高，且反查会跳过已停用账号）。
    */
   async refreshAccountCredential(refName, pool, accountId) {
-    const ref = credentialRef8(refName);
+    const ref = credentialRef9(refName);
     const resolved = await this.ctx.credentials.resolve(ref);
     if (!resolved) throw new Error("\u51ED\u636E\u672A\u914D\u7F6E");
     const credential = parseCredential7(resolved.value);
@@ -52938,7 +53469,7 @@ var ClineAuth = class extends Service7 {
     for (const entry of accounts) {
       if (!entry.refreshable) continue;
       try {
-        const ref = credentialRef8(entry.credentialRef);
+        const ref = credentialRef9(entry.credentialRef);
         const resolved = await this.ctx.credentials.resolve(ref);
         if (!resolved) {
           await pool.updateAccount(entry.id, { refreshable: false });
@@ -52982,7 +53513,7 @@ var ClineAuth = class extends Service7 {
   async logout() {
     this.active = false;
     this.scheduler.stop();
-    await this.ctx.credentials.unset(credentialRef8(this.credentialRefName));
+    await this.ctx.credentials.unset(credentialRef9(this.credentialRefName));
   }
   /** 停止刷新调度（不清理凭据）。 */
   stop() {
@@ -52991,7 +53522,7 @@ var ClineAuth = class extends Service7 {
   }
   /** 启动时若已有可刷新凭据则安排续期（由 apply 调用）。 */
   scheduleRefresh() {
-    void this.ctx.credentials.resolve(credentialRef8(this.credentialRefName)).then((resolved) => {
+    void this.ctx.credentials.resolve(credentialRef9(this.credentialRefName)).then((resolved) => {
       if (!resolved) return;
       const credential = parseCredential7(resolved.value);
       if (!credential || !isClineRefreshable(credential)) return;
@@ -53001,7 +53532,7 @@ var ClineAuth = class extends Service7 {
   }
   /** 从存储重载凭据，返回是否已过期（供 UI 判断是否需要提示重新登录）。 */
   async checkExpired() {
-    const resolved = await this.ctx.credentials.resolve(credentialRef8(this.credentialRefName));
+    const resolved = await this.ctx.credentials.resolve(credentialRef9(this.credentialRefName));
     if (!resolved) return true;
     const credential = parseCredential7(resolved.value);
     return credential === void 0 ? true : isClineExpired(credential);
@@ -53012,7 +53543,7 @@ var ClineAuth = class extends Service7 {
    * 供 e2e 探针与 `account-probe` 使用。
    */
   async resolveStoredCredential() {
-    const resolved = await this.ctx.credentials.resolve(credentialRef8(this.credentialRefName));
+    const resolved = await this.ctx.credentials.resolve(credentialRef9(this.credentialRefName));
     if (!resolved) return void 0;
     return parseCredential7(resolved.value);
   }
@@ -53020,7 +53551,7 @@ var ClineAuth = class extends Service7 {
 
 // vendor/channel-pack/src/raccoon-auth.ts
 import { Service as Service8 } from "@deepseek-ai/cordis";
-import { credentialRef as credentialRef9 } from "@deepseek-ai/dsh-credentials";
+import { credentialRef as credentialRef10 } from "@deepseek-ai/dsh-credentials";
 
 // vendor/channel-pack/src/raccoon-credits.ts
 var RACCOON_LOGIN_REWARD_POINTS = 3e3;
@@ -53032,7 +53563,7 @@ function parseEnvelope(payload, status) {
   const data = typeof record.data === "object" && record.data !== null && !Array.isArray(record.data) ? record.data : void 0;
   return { ok: code === 0, code, message: message2, data };
 }
-function readNumber2(value) {
+function readNumber3(value) {
   return typeof value === "number" && Number.isFinite(value) ? value : void 0;
 }
 async function requestJson(url, credential, product, init, fetcher) {
@@ -53079,13 +53610,13 @@ async function fetchRaccoonCreditBalance(product, credential, fetcher = fetch) {
     fetcher
   );
   if (!envelope.ok || envelope.data === void 0) return null;
-  const available2 = readNumber2(envelope.data.available_points);
+  const available2 = readNumber3(envelope.data.available_points);
   if (available2 === void 0) return null;
   const packages = [];
-  const reward = readNumber2(envelope.data.reward_points);
-  const daily = readNumber2(envelope.data.daily_points);
-  const topup = readNumber2(envelope.data.topup_points);
-  const monthly = readNumber2(envelope.data.monthly_points);
+  const reward = readNumber3(envelope.data.reward_points);
+  const daily = readNumber3(envelope.data.daily_points);
+  const topup = readNumber3(envelope.data.topup_points);
+  const monthly = readNumber3(envelope.data.monthly_points);
   if (reward !== void 0) packages.push(makePackage2("\u5956\u52B1\u79EF\u5206", reward));
   if (daily !== void 0) packages.push(makePackage2("\u6BCF\u65E5\u79EF\u5206", daily));
   if (monthly !== void 0 && monthly > 0) packages.push(makePackage2("\u4F1A\u5458\u79EF\u5206", monthly));
@@ -53119,7 +53650,7 @@ async function claimRaccoonLoginReward(product, credential, fetcher = fetch) {
     };
   }
   const popup = typeof envelope.data.popup === "object" && envelope.data.popup !== null ? envelope.data.popup : void 0;
-  const points = readNumber2(popup?.points) ?? RACCOON_LOGIN_REWARD_POINTS;
+  const points = readNumber3(popup?.points) ?? RACCOON_LOGIN_REWARD_POINTS;
   return { kind: "claimed", credit: points, streakDays: 0, isStreakDay: false };
 }
 async function fetchRaccoonOnboardingStatus(product, credential, fetcher = fetch) {
@@ -53142,7 +53673,7 @@ async function fetchRaccoonOnboardingStatus(product, credential, fetcher = fetch
     if (item.biz_type !== "reward_grant") continue;
     if (item.event_name !== RACCOON_LOGIN_REWARD_EVENT_NAME) continue;
     claimed = true;
-    const billPoints = readNumber2(item.points);
+    const billPoints = readNumber3(item.points);
     if (billPoints !== void 0 && billPoints > 0) points = billPoints;
     break;
   }
@@ -54220,7 +54751,7 @@ var RaccoonAuth = class extends Service8 {
         ...info.phone !== void 0 && credential.phone === void 0 ? { phone: info.phone } : {}
       };
     }
-    const ref = credentialRef9(refName);
+    const ref = credentialRef10(refName);
     await this.ctx.credentials.set(ref, JSON.stringify(enriched));
     this.lastRefreshError = void 0;
     try {
@@ -54253,7 +54784,7 @@ var RaccoonAuth = class extends Service8 {
   /** 解析默认 ref 的凭据。 */
   async resolveDefaultCredential() {
     try {
-      const resolved = await this.ctx.credentials.resolve(credentialRef9(this.credentialRefName));
+      const resolved = await this.ctx.credentials.resolve(credentialRef10(this.credentialRefName));
       return resolved === void 0 ? void 0 : parseRaccoonCredential(resolved.value);
     } catch {
       return void 0;
@@ -54272,7 +54803,7 @@ var RaccoonAuth = class extends Service8 {
     }
     try {
       const next = await refreshRaccoonCredential(this.product, credential, this.fetchImpl);
-      await this.ctx.credentials.set(credentialRef9(this.credentialRefName), JSON.stringify(next));
+      await this.ctx.credentials.set(credentialRef10(this.credentialRefName), JSON.stringify(next));
       this.lastRefreshError = void 0;
     } catch (error) {
       const message2 = error instanceof Error ? error.message : String(error);
@@ -54301,7 +54832,7 @@ var RaccoonAuth = class extends Service8 {
    *   逐个解析凭据比对，代价高且需要账号池具备凭据访问能力）。
    */
   async refreshAccountCredential(refName, pool, accountId) {
-    const ref = credentialRef9(refName);
+    const ref = credentialRef10(refName);
     const resolved = await this.ctx.credentials.resolve(ref);
     if (!resolved) throw new Error("\u51ED\u636E\u672A\u914D\u7F6E");
     const credential = parseRaccoonCredential(resolved.value);
@@ -54347,7 +54878,7 @@ var RaccoonAuth = class extends Service8 {
     const accounts = await pool.listAccounts(this.product.id);
     for (const entry of accounts) {
       if (!entry.refreshable) continue;
-      const resolved = await this.ctx.credentials.resolve(credentialRef9(entry.credentialRef));
+      const resolved = await this.ctx.credentials.resolve(credentialRef10(entry.credentialRef));
       if (!resolved) continue;
       const credential = parseRaccoonCredential(resolved.value);
       if (credential === void 0) continue;
@@ -54382,7 +54913,7 @@ var RaccoonAuth = class extends Service8 {
   }
   /** 登出：清除默认单凭据。 */
   async logout() {
-    await this.ctx.credentials.unset(credentialRef9(this.credentialRefName));
+    await this.ctx.credentials.unset(credentialRef10(this.credentialRefName));
     this.lastRefreshError = void 0;
   }
   /**
@@ -54476,7 +55007,7 @@ var RaccoonAuth = class extends Service8 {
     }
     for (const entry of entries) {
       try {
-        const ref = credentialRef9(entry.credentialRef);
+        const ref = credentialRef10(entry.credentialRef);
         const resolved = await this.ctx.credentials.resolve(ref);
         if (!resolved) continue;
         const credential = parseRaccoonCredential(resolved.value);
@@ -54695,6 +55226,13 @@ function isUsableZcodeCredential(value) {
 
 // vendor/channel-pack/src/zcode-product.ts
 var ZCODE_FALLBACK_MODELS = [
+  {
+    id: "GLM-5.4",
+    name: "GLM-5.4",
+    contextWindow: 1e6,
+    maxTokens: 131072,
+    supportsImage: true
+  },
   {
     id: "GLM-5.3-Flash",
     name: "GLM-5.3-Flash",
@@ -56556,7 +57094,7 @@ function buildCarrierPageHtml(config) {
 }
 
 // vendor/channel-pack/src/zcode-login.ts
-import { randomBytes as randomBytes8, randomUUID as randomUUID7 } from "node:crypto";
+import { randomBytes as randomBytes8, randomUUID as randomUUID8 } from "node:crypto";
 var ZCODE_ORIGIN = "https://zcode.z.ai";
 var ZCODE_OAUTH_CLI_INIT_URL = `${ZCODE_ORIGIN}/api/v1/oauth/cli/init`;
 var zcodeOauthCliPollUrl = (flowId) => `${ZCODE_ORIGIN}/api/v1/oauth/cli/poll/${encodeURIComponent(flowId)}`;
@@ -56572,7 +57110,7 @@ function generateFlowSecret() {
   return randomBytes8(32).toString("hex");
 }
 function generateDeviceMid() {
-  return randomUUID7();
+  return randomUUID8();
 }
 async function startZcodeLogin(fetchImpl = fetch, options = {}) {
   const flowSecret = generateFlowSecret();
@@ -57173,9 +57711,8 @@ async function fetchZcodeModels(credential, fetchImpl = fetch) {
       models.push({
         id,
         name: typeof record.name === "string" && record.name.length > 0 ? record.name : id,
-        // 缺字段时给保守值（0 会让 DSH 认为无窗口）。
-        contextWindow: contextWindow !== void 0 && contextWindow > 0 ? contextWindow : 2e5,
-        maxTokens: maxCompletionTokens !== void 0 && maxCompletionTokens > 0 ? maxCompletionTokens : 32768,
+        ...contextWindow !== void 0 && Number.isSafeInteger(contextWindow) && contextWindow > 0 ? { contextWindow } : {},
+        ...maxCompletionTokens !== void 0 && Number.isSafeInteger(maxCompletionTokens) && maxCompletionTokens > 0 ? { maxTokens: maxCompletionTokens } : {},
         supportsImage: vision,
         ...reasoningLevels !== void 0 ? { reasoningLevels } : {},
         ...defaultReasoningLevel !== void 0 ? { defaultReasoningLevel } : {}
@@ -57196,7 +57733,7 @@ function orderReasoningLevels(keys) {
 // vendor/channel-pack/src/zcode-transport.ts
 var ZCODE_BIZ_ORIGIN = "https://api.z.ai";
 var CHANNEL_MODELS = {
-  "start-plan": ["glm-5.3-flash", "glm-5.2", "glm-5-turbo"],
+  "start-plan": ["glm-5.4", "glm-5.3-flash", "glm-5.2", "glm-5-turbo"],
   // ⚠ 只开官方 `builtinModelIds` 确认过的两个（`GLM-5.3` / `GLM-5.3-Flash`）。
   //   远端 `GET api.z.ai/api/anthropic/v1/models` 实测有 11 个，但官方做了白名单
   //   限制；其余 9 个订阅是否覆盖**未验证**（见设计文档 §9 的待实测清单）。
@@ -58796,9 +59333,9 @@ function buildEnvironmentSection(options) {
 }
 function isGitRepo(cwd) {
   try {
-    const { existsSync: existsSync13 } = __require("node:fs");
+    const { existsSync: existsSync12 } = __require("node:fs");
     const { join: join14 } = __require("node:path");
-    return existsSync13(join14(cwd, ".git"));
+    return existsSync12(join14(cwd, ".git"));
   } catch {
     return false;
   }
@@ -58990,7 +59527,7 @@ async function* iterateSseFrames(body, options = {}) {
         if (frame !== void 0) yield frame;
       }
     }
-    const tail = parseFrame(buffer);
+    const tail = parseFrame(buffer) ?? (options.allowJsonResponse && buffer.trimStart().startsWith("{") ? { data: buffer } : void 0);
     if (tail !== void 0) yield tail;
   } finally {
     signal?.removeEventListener("abort", onAbort);
@@ -59059,7 +59596,8 @@ async function* consumeAnthropicSse(body, options) {
   for await (const frame of iterateSseFrames(body, {
     signal: options.signal,
     ...options.idleTimeoutMs === void 0 ? {} : { idleTimeoutMs: options.idleTimeoutMs },
-    label: options.label
+    label: options.label,
+    allowJsonResponse: options.allowJsonResponse
   })) {
     const eventName = frame.event;
     if (frame.data.length === 0) continue;
@@ -59069,6 +59607,7 @@ async function* consumeAnthropicSse(body, options) {
     } catch {
       continue;
     }
+    options.onPayload?.(payload);
     throwIfModelQueued(payload);
     if (eventName === "error" || payload.type === "error") {
       const error = payload.error;
@@ -59845,46 +60384,29 @@ var ZcodeAdapter = class extends LlmAdapter9 {
         throw new LlmError16("zcode: \u4E0A\u6E38\u8BF7\u6C42\u672A\u53D1\u51FA\uFF08\u5185\u90E8\u72B6\u6001\u5F02\u5E38\uFF09", "SERVER");
       }
       if (response.body === null) {
-        if (quotaRound < this.product.quotaSwitchMax) {
-          const switched = await this.switchAccountOnQuota(options, tried, activeAccountId);
-          if (switched !== void 0) {
-            credential = switched.credential;
-            activeAccountId = switched.accountId;
-            continue;
-          }
-        }
-        throw new LlmError16(
-          zcodeEntitlementErrorMessage(options.model, tried.size),
-          "QUOTA_EXCEEDED"
-        );
+        throw new LlmError16("zcode: \u4E0A\u6E38\u6CA1\u6709\u8FD4\u56DE\u54CD\u5E94\u5185\u5BB9", EMPTY_RESPONSE_CODE2);
       }
-      let emitted = false;
-      const consumeStartedAt = Date.now();
+      let emptyAcknowledgment = false;
       try {
         for await (const chunk of consumeAnthropicSse(response.body, {
           label: "zcode",
           model: options.model,
           signal: controller.signal,
-          idleTimeoutMs: resolveStreamIdleTimeoutMs(this.product, quotaRound)
+          idleTimeoutMs: resolveStreamIdleTimeoutMs(this.product, quotaRound),
+          allowJsonResponse: true,
+          onPayload: (payload) => {
+            emptyAcknowledgment ||= isZcodeEmptyAcknowledgment(response.status, payload);
+          }
         })) {
-          emitted = true;
           yield chunk;
         }
       } catch (error) {
         if (timedOut()) throw timeoutError(error);
-        if (!emitted && isFastEntitlementMiss(error, Date.now() - consumeStartedAt)) {
-          if (quotaRound < this.product.quotaSwitchMax) {
-            const switched = await this.switchAccountOnQuota(options, tried, activeAccountId);
-            if (switched !== void 0) {
-              credential = switched.credential;
-              activeAccountId = switched.accountId;
-              continue;
-            }
-          }
+        if (emptyAcknowledgment && error instanceof LlmError16 && error.code === EMPTY_RESPONSE_CODE2) {
           throw new LlmError16(
-            zcodeEntitlementErrorMessage(options.model, tried.size),
+            `zcode: \u6A21\u578B "${options.model}" \u7684\u51C6\u5165\u672A\u5B8C\u6210\uFF08\u4E0A\u6E38\u4EC5\u8FD4\u56DE code:0 \u63A5\u6536\u786E\u8BA4\uFF0C\u6CA1\u6709\u6A21\u578B\u5185\u5BB9\u6216\u8DEF\u7531\u7ED3\u679C\uFF09\u3002\u8BF7\u68C0\u67E5\u6A21\u578B\u6743\u76CA\u6216\u6539\u7528\u5176\u5B83\u6A21\u578B\u3002`,
             "QUOTA_EXCEEDED",
-            { cause: error }
+            { status: response.status, cause: error }
           );
         }
         throw error;
@@ -60026,14 +60548,23 @@ var ZcodeAdapter = class extends LlmAdapter9 {
     this.captchaBrowser = void 0;
   }
 };
-function isFastEntitlementMiss(error, elapsedMs) {
-  if (!(error instanceof LlmError16)) return false;
-  if (error.code !== EMPTY_RESPONSE_CODE2) return false;
-  return elapsedMs < ZCODE_FAST_EMPTY_MS;
-}
-function zcodeEntitlementErrorMessage(model, attemptedAccounts) {
-  const tried = attemptedAccounts > 1 ? `\uFF1B\u5DF2\u5C1D\u8BD5 ${attemptedAccounts} \u4E2A\u8D26\u53F7` : "";
-  return `zcode: \u8D26\u53F7\u5728\u6A21\u578B "${model}" \u4E0A\u7684\u989D\u5EA6\u5DF2\u7528\u5C3D\u6216\u6CA1\u6709\u53EF\u7528\u6743\u76CA\uFF08\u4E0A\u6E38\u8FD4\u56DE 200 \u4F46\u6CA1\u6709\u4EFB\u4F55\u5185\u5BB9\uFF0C\u8BF7\u6C42\u672A\u9001\u8FBE\u6A21\u578B\uFF09${tried}\u3002\u8BF7\u7B49\u5F85\u514D\u8D39\u989D\u5EA6\u91CD\u7F6E\uFF08\u6309\u81EA\u7136\u65E5\u7ED3\u7B97\uFF09\u3001\u6539\u7528\u5176\u5B83\u6A21\u578B\uFF0C\u6216\u5728 Channel Pack \u7684 ZCode \u9762\u677F\u6DFB\u52A0\u8D26\u53F7\u3002`;
+function isZcodeEmptyAcknowledgment(status, body) {
+  if (status !== 200 || body === null || typeof body !== "object" || Array.isArray(body)) return false;
+  const record = body;
+  if (record.code !== 0 && record.code !== "0") return false;
+  const hasResult = (value) => {
+    if (value === null || value === void 0 || value === "") return false;
+    if (Array.isArray(value)) return value.some(hasResult);
+    if (typeof value === "object") {
+      return Object.entries(value).some(([key, child]) => {
+        if (["code", "status", "success", "request_id", "requestId", "trace_id", "traceId", "timestamp"].includes(key)) return false;
+        if (["msg", "message"].includes(key) && typeof child === "string") return false;
+        return hasResult(child);
+      });
+    }
+    return typeof value !== "string" || value.trim().length > 0;
+  };
+  return !hasResult(record);
 }
 async function defaultAdapterSleep(ms, signal) {
   if (ms <= 0) return;
@@ -60055,7 +60586,6 @@ async function defaultAdapterSleep(ms, signal) {
   });
 }
 var ZCODE_CONCURRENCY_CODE = "3009";
-var ZCODE_FAST_EMPTY_MS = 3e3;
 function isZcodeConcurrencyLimited(status, body) {
   if (status !== 429) {
     if (!body.includes(ZCODE_CONCURRENCY_CODE)) return false;
@@ -60171,7 +60701,7 @@ function readBool(source, key) {
   if (typeof value === "string") return value.trim().toLowerCase() === "true";
   return false;
 }
-function readNumber3(source, key) {
+function readNumber4(source, key) {
   const value = source[key];
   if (typeof value === "number" && Number.isFinite(value)) return value;
   if (typeof value === "string" && value.trim().length > 0) {
@@ -60180,7 +60710,7 @@ function readNumber3(source, key) {
   }
   return 0;
 }
-function readString3(source, key) {
+function readString4(source, key) {
   const value = source[key];
   return typeof value === "string" ? value : "";
 }
@@ -60199,7 +60729,7 @@ function unwrapSnapEnvelope(raw) {
   const hasCode = typeof code === "number";
   if (hasCode) {
     if (code !== 0) {
-      const message2 = readString3(raw, "message") || readString3(raw, "msg");
+      const message2 = readString4(raw, "message") || readString4(raw, "msg");
       return { ok: false, code, message: message2.length > 0 ? message2 : `\u4E1A\u52A1\u7801 ${code}` };
     }
     const data = raw.data;
@@ -60259,13 +60789,13 @@ function parseCreditBalance(metrics) {
   for (const item of metrics) {
     if (typeof item !== "object" || item === null) continue;
     const record = item;
-    const name2 = readString3(record, "name");
+    const name2 = readString4(record, "name");
     const label = CREDIT_METRIC_LABELS[name2];
     if (label === void 0) continue;
     sawAnyCreditMetric = true;
-    const amount = readNumber3(record, "package_credit_amount");
-    const used = readNumber3(record, "package_credit_used");
-    const remain = readNumber3(record, "package_credit_remain");
+    const amount = readNumber4(record, "package_credit_amount");
+    const used = readNumber4(record, "package_credit_used");
+    const remain = readNumber4(record, "package_credit_remain");
     if (name2 === TOTAL_CREDIT_METRIC) totalRemain = remain;
     if (amount <= 0 && remain <= 0) continue;
     packages.push({
@@ -60293,16 +60823,16 @@ async function fetchCodeArtsAccountInfoDetailed(credential, fetcher = directFetc
   if (!result.ok) return { ok: false, message: result.message };
   const data = result.data;
   const pkg = readRecord(data, "package");
-  const packageNameCn = readString3(pkg, "package_name_cn");
-  const packageNameEn = readString3(pkg, "package_name_en");
+  const packageNameCn = readString4(pkg, "package_name_cn");
+  const packageNameEn = readString4(pkg, "package_name_en");
   return {
     ok: true,
     info: {
       isCreditPackage: readBool(pkg, "is_credit_package"),
       isTokenPackage: readBool(pkg, "is_token_package"),
-      specCode: readString3(pkg, "spec_code"),
+      specCode: readString4(pkg, "spec_code"),
       packageName: packageNameCn.length > 0 ? packageNameCn : packageNameEn,
-      packageStatus: readString3(pkg, "status"),
+      packageStatus: readString4(pkg, "status"),
       credit: parseCreditBalance(data.metrics)
     }
   };
@@ -60311,13 +60841,13 @@ function parseActivity(item) {
   return {
     // 用 readIdentifier 而非 readString：实测 campaignId 是**数字** 1。
     campaignId: readIdentifier(item, "campaignId"),
-    type: readString3(item, "type"),
-    title: readString3(item, "title"),
+    type: readString4(item, "type"),
+    title: readString4(item, "title"),
     claimable: readBool(item, "claimable"),
-    status: readString3(item, "status"),
+    status: readString4(item, "status"),
     // 可领积分数：实测字段名是 `benefitAmount`（值 1000）。
     // 保留另两个候选名作兼容回退，取不到才为 0。
-    amount: readNumber3(item, "benefitAmount") || readNumber3(item, "amount") || readNumber3(item, "creditAmount")
+    amount: readNumber4(item, "benefitAmount") || readNumber4(item, "amount") || readNumber4(item, "creditAmount")
   };
 }
 async function fetchCodeArtsOpsActivitiesDetailed(credential, fetcher = directFetch) {
@@ -60386,7 +60916,7 @@ async function claimCodeArtsDailyCheckin(credential, fetcher = directFetch) {
         fetcher
       );
     }
-    const claimCredit = readNumber3(claimResult.data, "benefitAmount") || readNumber3(claimResult.data, "credit") || readNumber3(claimResult.data, "credits") || readNumber3(claimResult.data, "creditAmount") || readNumber3(claimResult.data, "amount");
+    const claimCredit = readNumber4(claimResult.data, "benefitAmount") || readNumber4(claimResult.data, "credit") || readNumber4(claimResult.data, "credits") || readNumber4(claimResult.data, "creditAmount") || readNumber4(claimResult.data, "amount");
     const credit = claimCredit > 0 ? claimCredit : act.amount;
     totalCredit += credit;
     successes++;
@@ -60843,11 +61373,11 @@ function checkinHeaders(credential, product) {
 function readBool2(source, key) {
   return source[key] === true;
 }
-function readNumber4(source, key) {
+function readNumber5(source, key) {
   const value = source[key];
   return typeof value === "number" && Number.isFinite(value) ? value : 0;
 }
-function readString4(source, key) {
+function readString5(source, key) {
   const value = source[key];
   return typeof value === "string" ? value : "";
 }
@@ -61092,15 +61622,15 @@ async function fetchCheckinStatus(credential, product, fetcher = fetch) {
   return {
     active: readBool2(record, "active"),
     todayCheckedIn: readBool2(record, "today_checked_in"),
-    streakDays: readNumber4(record, "streak_days"),
-    dailyCredit: readNumber4(record, "daily_credit"),
-    todayCredit: readNumber4(record, "today_credit"),
+    streakDays: readNumber5(record, "streak_days"),
+    dailyCredit: readNumber5(record, "daily_credit"),
+    todayCredit: readNumber5(record, "today_credit"),
     isStreakDay: readBool2(record, "is_streak_day"),
-    totalCredits: readNumber4(record, "total_credits"),
+    totalCredits: readNumber5(record, "total_credits"),
     checkinDates: readStringArray(record, "checkin_dates"),
-    activityName: readString4(record, "activity_name"),
-    themeName: readString4(record, "theme_name"),
-    endTime: readString4(record, "end_time")
+    activityName: readString5(record, "activity_name"),
+    themeName: readString5(record, "theme_name"),
+    endTime: readString5(record, "end_time")
   };
 }
 var PREFERRED_WORKBUDDY_HEARTBEAT_MODELS = [
@@ -61149,7 +61679,7 @@ async function resolveWorkBuddyHeartbeatModel(credential, product, fetcher, over
     }
     const rawModels = Array.isArray(data.models) ? data.models : [];
     for (const entry of rawModels) {
-      const id = readString4(entry, "id");
+      const id = readString5(entry, "id");
       if (id && isHeartbeatChatCandidate(id) && !candidates.includes(id)) {
         candidates.push(id);
       }
@@ -61175,7 +61705,7 @@ function extractHeartbeatErrorFromRecord(record) {
     return null;
   }
   const displayMsg = record.displayMsg && typeof record.displayMsg === "object" ? record.displayMsg : void 0;
-  const message2 = (displayMsg ? readString4(displayMsg, "zh") || readString4(displayMsg, "en") : "") || readString4(record, "msg") || readString4(record, "message") || readString4(record, "error_msg") || (nestedError ? readString4(nestedError, "message") || readString4(nestedError, "msg") : "") || (typeof record.error === "string" ? record.error.trim() : "") || "";
+  const message2 = (displayMsg ? readString5(displayMsg, "zh") || readString5(displayMsg, "en") : "") || readString5(record, "msg") || readString5(record, "message") || readString5(record, "error_msg") || (nestedError ? readString5(nestedError, "message") || readString5(nestedError, "msg") : "") || (typeof record.error === "string" ? record.error.trim() : "") || "";
   return {
     ...code !== void 0 ? { code } : {},
     message: message2
@@ -61384,7 +61914,7 @@ async function triggerWorkBuddyIntlDailyActive(credential, product, fetcher = fe
       const notifyRes = await postJson2("/v2/billing/meter/get-dosage-notify", credential, product, fetcher);
       if (notifyRes.ok && notifyRes.body.data) {
         const notifyData = notifyRes.body.data;
-        const msg = readString4(notifyData, "message") || readString4(notifyData, "msg");
+        const msg = readString5(notifyData, "message") || readString5(notifyData, "msg");
         if (msg.length > 0) extraNote = `\uFF08${msg}\uFF09`;
       }
     } catch {
@@ -61414,7 +61944,7 @@ async function claimDailyCheckin(credential, product, fetcher = fetch) {
   }
   const body = result.body;
   const code = typeof body.code === "number" ? body.code : -1;
-  const message2 = readString4(body, "msg");
+  const message2 = readString5(body, "msg");
   if (code === 401 || code === 403) {
     return { kind: "failed", code, message: message2.length > 0 ? message2 : "\u51ED\u636E\u5DF2\u5931\u6548\uFF0C\u8BF7\u91CD\u65B0\u767B\u5F55" };
   }
@@ -61469,8 +61999,8 @@ async function claimDailyCheckin(credential, product, fetcher = fetch) {
     return { kind: "failed", code, message: "\u9886\u53D6\u54CD\u5E94\u7F3A\u5C11 data \u5B57\u6BB5" };
   }
   const record = data;
-  const delayed = readString4(record, "message");
-  const checkinCredit = readNumber4(record, "credit");
+  const delayed = readString5(record, "message");
+  const checkinCredit = readNumber5(record, "credit");
   const totalCredit = checkinCredit + growth.creditsGained;
   const details = [
     delayed.length > 0 ? delayed : "",
@@ -61479,7 +62009,7 @@ async function claimDailyCheckin(credential, product, fetcher = fetch) {
   return {
     kind: "claimed",
     credit: totalCredit,
-    streakDays: readNumber4(record, "streak_days"),
+    streakDays: readNumber5(record, "streak_days"),
     isStreakDay: readBool2(record, "is_streak_day"),
     ...details.length > 0 ? { delayedMessage: details.join("\uFF1B") } : {}
   };
@@ -61491,15 +62021,15 @@ function readPreciseNumber(source, baseKey) {
     if (Number.isFinite(parsed)) return parsed;
   }
   if (typeof precise === "number" && Number.isFinite(precise)) return precise;
-  return readNumber4(source, baseKey);
+  return readNumber5(source, baseKey);
 }
 var PACKAGE_STATUS_EXPIRED = 3;
 function parseCreditPackage(entry) {
-  const name2 = readString4(entry, "PackageName") || readString4(entry, "SubProductName") || readString4(entry, "PackageCode");
-  const unit = readString4(entry, "CapacityUnit") || readString4(entry, "OriginUnit");
+  const name2 = readString5(entry, "PackageName") || readString5(entry, "SubProductName") || readString5(entry, "PackageCode");
+  const unit = readString5(entry, "CapacityUnit") || readString5(entry, "OriginUnit");
   const status = entry.Status;
-  const expiredTime = readString4(entry, "ExpiredTime");
-  const deductionEndTime = readNumber4(entry, "DeductionEndTime");
+  const expiredTime = readString5(entry, "ExpiredTime");
+  const deductionEndTime = readNumber5(entry, "DeductionEndTime");
   const expiredAt = expiredTime.length > 0 ? Date.parse(expiredTime.replace(" ", "T")) : Number.NaN;
   const active = status !== PACKAGE_STATUS_EXPIRED && !(Number.isFinite(expiredAt) && Date.now() >= expiredAt) && !(deductionEndTime > 0 && Date.now() >= deductionEndTime);
   return {
@@ -61509,8 +62039,8 @@ function parseCreditPackage(entry) {
     total: readPreciseNumber(entry, "CycleCapacitySize"),
     used: readPreciseNumber(entry, "CycleCapacityUsed"),
     active,
-    cycleStartTime: readString4(entry, "CycleStartTime"),
-    cycleEndTime: readString4(entry, "CycleEndTime"),
+    cycleStartTime: readString5(entry, "CycleStartTime"),
+    cycleEndTime: readString5(entry, "CycleEndTime"),
     expiredTime,
     ...deductionEndTime > 0 ? { deductionEndTime } : {}
   };
@@ -61925,6 +62455,13 @@ function newGeminiRequestId(nowMs = Date.now()) {
   return `agent/${nowMs}/${randomBytes9(4).toString("hex")}`;
 }
 var GEMINI_UPSTREAM_FLASH = "gemini-3.8-flash";
+var GEMINI_WIRE_TIER = "tiered";
+var GEMINI_ALTERNATE_MODEL_IDS = [
+  "gemini-3-flash",
+  "gemini-2.5-flash",
+  "gemini-3.1-flash-lite",
+  "gemini-3.5-flash-lite"
+];
 var GEMINI_BUDGET_LOW = 1e3;
 var GEMINI_BUDGET_MEDIUM = 4e3;
 var GEMINI_BUDGET_HIGH = 1e4;
@@ -61972,9 +62509,10 @@ function geminiCanonicalModelId(modelId) {
   return modelId;
 }
 function geminiModelSpec(modelId, effort) {
-  if (geminiCanonicalModelId(modelId) !== GEMINI_UPSTREAM_FLASH) {
+  const canonical = geminiCanonicalModelId(modelId);
+  if (canonical !== GEMINI_UPSTREAM_FLASH && !GEMINI_ALTERNATE_MODEL_IDS.includes(canonical)) {
     throw new LlmError17(
-      `gemini: \u6A21\u578B "${modelId}" \u4E0D\u5728\u672C provider \u76EE\u5F55\u4E2D\uFF08\u4EC5\u652F\u6301 ${GEMINI_UPSTREAM_FLASH}\uFF09`,
+      `gemini: \u6A21\u578B "${modelId}" \u4E0D\u5728\u672C provider \u76EE\u5F55\u4E2D\uFF08\u652F\u6301 ${GEMINI_UPSTREAM_FLASH}\u3001${GEMINI_ALTERNATE_MODEL_IDS.join("\u3001")}\uFF09`,
       "INVALID_REQUEST",
       // ⚠️ `status` 只落在 `LlmError.failure`（不是顶层属性），且网关的
       // `failureToOpenAiError` 两处都要读 —— 见 `openai-gateway/stream.ts`。
@@ -61983,7 +62521,7 @@ function geminiModelSpec(modelId, effort) {
   }
   const tier = geminiEffortToTier(effort);
   return {
-    upstream: `${GEMINI_UPSTREAM_FLASH}-${tier}`,
+    upstream: canonical === GEMINI_UPSTREAM_FLASH ? `${canonical}-${GEMINI_WIRE_TIER}` : canonical,
     tier,
     thinkingBudget: geminiThinkingBudget(tier),
     includeThoughts: true
@@ -62796,7 +63334,7 @@ async function creditsHeaders(credential, product) {
     product.id
   );
 }
-function readNumber5(source, key) {
+function readNumber6(source, key) {
   if (typeof source !== "object" || source === null) return void 0;
   const value = source[key];
   if (typeof value === "number" && Number.isFinite(value)) return value;
@@ -62806,16 +63344,16 @@ function readNumber5(source, key) {
   }
   return void 0;
 }
-function readString5(source, key) {
+function readString6(source, key) {
   if (typeof source !== "object" || source === null) return void 0;
   const value = source[key];
   return typeof value === "string" && value.length > 0 ? value : void 0;
 }
 var QODER_PLAN_PACKAGE = "\u5957\u9910\u989D\u5EA6";
 function toPackage(name2, quota, options = {}) {
-  const total = readNumber5(quota, "total");
-  const used = readNumber5(quota, "used");
-  const remainingRaw = readNumber5(quota, "remaining");
+  const total = readNumber6(quota, "total");
+  const used = readNumber6(quota, "used");
+  const remainingRaw = readNumber6(quota, "remaining");
   if (total === void 0 && used === void 0 && remainingRaw === void 0) return void 0;
   const totalValue = Math.max(0, total ?? 0);
   const usedValue = Math.max(0, used ?? 0);
@@ -62823,7 +63361,7 @@ function toPackage(name2, quota, options = {}) {
   const expMs = options.expiredTime && options.expiredTime.length > 0 ? Date.parse(options.expiredTime.replace(" ", "T")) : Number.NaN;
   return {
     name: name2,
-    unit: readString5(quota, "unit") ?? "credits",
+    unit: readString6(quota, "unit") ?? "credits",
     remaining,
     total: totalValue,
     used: usedValue,
@@ -62866,9 +63404,9 @@ async function fetchQoderCreditBalance(credential, product, fetcher = fetch) {
   if (Array.isArray(dedicated)) {
     for (const item of dedicated) {
       const pkg = toPackage(
-        readString5(item, "name") ?? readString5(item, "id") ?? "\u4E13\u7528\u8D44\u6E90\u5305",
+        readString6(item, "name") ?? readString6(item, "id") ?? "\u4E13\u7528\u8D44\u6E90\u5305",
         item,
-        { expiredTime: readString5(item, "expiresAt") ?? readString5(item, "expires_at") ?? "" }
+        { expiredTime: readString6(item, "expiresAt") ?? readString6(item, "expires_at") ?? "" }
       );
       if (pkg !== void 0) packages.push(pkg);
     }
@@ -62884,14 +63422,14 @@ function parseQoderCampaigns(body) {
   const campaigns = [];
   if (Array.isArray(raw)) {
     for (const item of raw) {
-      const id = readString5(item, "campaignId");
+      const id = readString6(item, "campaignId");
       if (id === void 0) continue;
-      const unavailableReason = readString5(item, "unavailableReason") ?? readString5(item, "unavailable_reason");
+      const unavailableReason = readString6(item, "unavailableReason") ?? readString6(item, "unavailable_reason");
       campaigns.push({
         campaignId: id,
-        ...readString5(item, "campaignKey") !== void 0 ? { campaignKey: readString5(item, "campaignKey") } : {},
-        ...readString5(item, "actionType") !== void 0 ? { actionType: readString5(item, "actionType") } : {},
-        ...readString5(item, "claimStatus") !== void 0 ? { claimStatus: readString5(item, "claimStatus") } : {},
+        ...readString6(item, "campaignKey") !== void 0 ? { campaignKey: readString6(item, "campaignKey") } : {},
+        ...readString6(item, "actionType") !== void 0 ? { actionType: readString6(item, "actionType") } : {},
+        ...readString6(item, "claimStatus") !== void 0 ? { claimStatus: readString6(item, "claimStatus") } : {},
         ...benefitAmount(item) !== void 0 ? { amount: benefitAmount(item) } : {},
         ...unavailableReason !== void 0 ? { unavailableReason } : {}
       });
@@ -62905,7 +63443,7 @@ function parseQoderCampaigns(body) {
 }
 function benefitAmount(item) {
   if (typeof item !== "object" || item === null) return void 0;
-  return readNumber5(item.benefit, "amount");
+  return readNumber6(item.benefit, "amount");
 }
 async function loadCampaigns(credential, product, fetcher) {
   let response;
@@ -62943,10 +63481,10 @@ var QODER_CAMPAIGN_FAILURE_CN = {
 function parseClaimResult(body) {
   if (typeof body !== "object" || body === null || Array.isArray(body)) return {};
   const root = body;
-  const failureCode = readString5(root, "failureCode") ?? readString5(root, "errorCode");
-  const message2 = readString5(root, "message") ?? readString5(root, "errorMessage");
+  const failureCode = readString6(root, "failureCode") ?? readString6(root, "errorCode");
+  const message2 = readString6(root, "message") ?? readString6(root, "errorMessage");
   return {
-    ...readString5(root, "status") !== void 0 ? { status: readString5(root, "status") } : {},
+    ...readString6(root, "status") !== void 0 ? { status: readString6(root, "status") } : {},
     ...typeof root.replayed === "boolean" ? { replayed: root.replayed } : {},
     ...benefitAmount(root) !== void 0 ? { amount: benefitAmount(root) } : {},
     ...failureCode !== void 0 ? { failureCode } : {},
@@ -63088,7 +63626,7 @@ async function claimQoderDailyCheckin(credential, product, fetcher = fetch, nowM
 // vendor/channel-pack/src/cline-credits.ts
 var CLINE_CREDITS_TIMEOUT_MS = 3e4;
 var CLINE_BALANCE_SCALE = 1e5;
-function readNumber6(source, key) {
+function readNumber7(source, key) {
   const value = source[key];
   if (typeof value === "number" && Number.isFinite(value)) return value;
   if (typeof value === "string" && value.trim().length > 0) {
@@ -63123,7 +63661,7 @@ function parseClineBalanceResponse(value) {
   }
   const data = typeof record.data === "object" && record.data !== null && !Array.isArray(record.data) ? record.data : void 0;
   if (data === void 0) return { error: "\u54CD\u5E94\u7F3A\u5C11 data \u5B57\u6BB5" };
-  const rawBalance = readNumber6(data, "balance");
+  const rawBalance = readNumber7(data, "balance");
   if (rawBalance === void 0) return { error: "\u54CD\u5E94\u7F3A\u5C11 balance \u5B57\u6BB5" };
   return { rawBalance };
 }
@@ -63169,7 +63707,7 @@ async function fetchClineCreditBalance(credential, product, fetcher = fetch, opt
 // vendor/channel-pack/src/cline-quota.ts
 var CLINE_QUOTA_TIMEOUT_MS = 3e4;
 var CLINE_USAGE_LIMITS_PATH = "/api/v1/users/me/plan/usage-limits";
-function readNumber7(source, key) {
+function readNumber8(source, key) {
   const value = source[key];
   if (typeof value === "number" && Number.isFinite(value)) return value;
   if (typeof value === "string" && value.trim().length > 0) {
@@ -63178,7 +63716,7 @@ function readNumber7(source, key) {
   }
   return void 0;
 }
-function readString6(source, key) {
+function readString7(source, key) {
   const value = source[key];
   if (typeof value !== "string") return void 0;
   const trimmed = value.trim();
@@ -63222,15 +63760,15 @@ function parseClineUsageLimits(value) {
   for (const item of raw) {
     if (typeof item !== "object" || item === null || Array.isArray(item)) continue;
     const entry = item;
-    const type = readString6(entry, "type");
+    const type = readString7(entry, "type");
     if (type === void 0) continue;
     windows.push({
       type,
-      percentUsed: readNumber7(entry, "percentUsed") ?? 0,
+      percentUsed: readNumber8(entry, "percentUsed") ?? 0,
       // ⚠️ `resetsAt` 是 ISO 字符串。若网关某天回数字时间戳，也不要在这里
       // 猜单位（秒/毫秒），原样转成字符串交由展示层判定 —— 猜错会显示
       // 1970 年或 5 万年后的时间，比不显示更难排查。
-      resetsAt: readString6(entry, "resetsAt") ?? ""
+      resetsAt: readString7(entry, "resetsAt") ?? ""
     });
   }
   return { windows, error: serverError === "" ? void 0 : serverError };
@@ -63280,7 +63818,7 @@ async function fetchClineUsageLimits(credential, product, fetcher = fetch, optio
 }
 
 // vendor/channel-pack/src/lobsterai-credits.ts
-import { randomUUID as randomUUID8 } from "node:crypto";
+import { randomUUID as randomUUID9 } from "node:crypto";
 var LOBSTERAI_ACTIVITY_SLOT_PATH = "/api/client-activities/slot";
 var LOBSTERAI_ACTIVITY_CONTEXT_PATH = "/api/client-activities";
 var LOBSTERAI_PROFILE_SUMMARY_PATH = "/api/user/profile-summary";
@@ -63321,7 +63859,7 @@ function describeNonJsonResponse2(status, text) {
 function readBool3(source, key) {
   return source[key] === true;
 }
-function readNumber8(source, key) {
+function readNumber9(source, key) {
   const value = source[key];
   if (typeof value === "number" && Number.isFinite(value)) return value;
   if (typeof value === "string" && /^-?\d+(\.\d+)?$/.test(value.trim())) return Number(value);
@@ -63353,7 +63891,7 @@ async function fetchLobsteraiActivitySlot(credential, product, clientVersion, fe
   return {
     slotState: typeof envelope.data.slotState === "string" ? envelope.data.slotState : "",
     activityCode,
-    configRevision: readNumber8(activity, "configRevision")
+    configRevision: readNumber9(activity, "configRevision")
   };
 }
 async function fetchLobsteraiActivityContext(credential, product, slot2, fetcher = fetch) {
@@ -63393,7 +63931,7 @@ async function claimLobsteraiDailyCheckin(credential, product, clientVersion, fe
     body: JSON.stringify({
       configRevision: slot2.configRevision,
       // 客户端幂等键（对齐 sigin.py:63 的 uuid4）：服务端据此去重。
-      idempotencyKey: randomUUID8(),
+      idempotencyKey: randomUUID9(),
       payload: {}
     })
   });
@@ -63431,7 +63969,7 @@ async function fetchLobsteraiCreditBalance(credential, product, fetcher = fetch)
     for (const item of items) {
       if (typeof item !== "object" || item === null) continue;
       const record = item;
-      const remaining = readNumber8(record, "creditsRemaining");
+      const remaining = readNumber9(record, "creditsRemaining");
       const type = typeof record.type === "string" ? record.type : "";
       const label = typeof record.label === "string" ? record.label : "";
       const expiresAt = typeof record.expiresAt === "string" ? record.expiresAt : "";
@@ -63471,7 +64009,7 @@ async function fetchLobsteraiCreditBalance(credential, product, fetcher = fetch)
       if (pkg.used <= 0) pkg.used = roundCredits4(Math.max(0, face - pkg.remaining));
     }
   }
-  const total = roundCredits4(Math.max(0, readNumber8(envelope.data, "totalCreditsRemaining")));
+  const total = roundCredits4(Math.max(0, readNumber9(envelope.data, "totalCreditsRemaining")));
   if (total === 0 && packages.length === 0) return null;
   const expiredTotal = roundCredits4(
     packages.reduce((sum, pkg) => sum + (pkg.active ? 0 : Math.max(0, pkg.remaining)), 0)
@@ -63507,11 +64045,11 @@ function classifyTraeCheckinError(httpStatus, code) {
   }
   return { type: "Unknown", cooldownSecs: 0 };
 }
-function readNumber9(source, key) {
+function readNumber10(source, key) {
   const value = source[key];
   return typeof value === "number" && Number.isFinite(value) ? value : 0;
 }
-function readString7(source, key) {
+function readString8(source, key) {
   const value = source[key];
   return typeof value === "string" ? value : "";
 }
@@ -63562,11 +64100,11 @@ async function fetchTraeCheckinStatus(credential, _product, fetcher = fetch) {
   return {
     active: body.enable === true,
     todayCheckedIn: body.checked_in === true,
-    streakDays: readNumber9(body, "streak_days") || 0,
-    dailyCredit: readNumber9(body, "credits") || 0,
+    streakDays: readNumber10(body, "streak_days") || 0,
+    dailyCredit: readNumber10(body, "credits") || 0,
     todayCredit: 0,
     isStreakDay: false,
-    totalCredits: readNumber9(body, "total_credits") || 0,
+    totalCredits: readNumber10(body, "total_credits") || 0,
     checkinDates: [],
     activityName: "",
     themeName: "",
@@ -63603,12 +64141,12 @@ async function claimTraeDailyCheckin(credential, product, fetcher = fetch, gener
     return {
       kind: "failed",
       code: 9074,
-      message: readString7(body, "message") || readString7(body, "msg") || "\u7B7E\u5230\u4EBA\u6570\u8FC7\u591A\uFF0C\u8BF7\u7A0D\u540E\u518D\u8BD5",
+      message: readString8(body, "message") || readString8(body, "msg") || "\u7B7E\u5230\u4EBA\u6570\u8FC7\u591A\uFF0C\u8BF7\u7A0D\u540E\u518D\u8BD5",
       errorType: "BusinessError",
       cooldownSecs: 300
     };
   }
-  const msg = readString7(body, "message") || readString7(body, "msg") || "";
+  const msg = readString8(body, "message") || readString8(body, "msg") || "";
   if (code === 0) {
     const status = await fetchTraeCheckinStatus(credential, product, fetcher);
     return {
@@ -63649,16 +64187,16 @@ async function fetchTraeCreditBalance(credential, _product, fetcher = fetch) {
     if (typeof base !== "object" || base === null) continue;
     const quota = base.quota;
     if (typeof quota !== "object" || quota === null) continue;
-    const creditsLimit = readNumber9(quota, "credits_limit");
+    const creditsLimit = readNumber10(quota, "credits_limit");
     if (creditsLimit <= 0) continue;
     const usage = entry.usage;
-    const used = typeof usage === "object" && usage !== null ? readNumber9(usage, "credits_amount") : 0;
-    const expireSec = readNumber9(entry, "expire_time");
+    const used = typeof usage === "object" && usage !== null ? readNumber10(usage, "credits_amount") : 0;
+    const expireSec = readNumber10(entry, "expire_time");
     const deductionEndMs = expireSec > 0 ? expireSec * 1e3 : void 0;
     const pkg = {
       // ⚠️ 包名用 `display_desc`（实测"每月登录赠送"/"签到奖励"/"免费"），
       // 不是 `base.name` —— 后者实测为 undefined，旧代码全部回退成了"资源包"。
-      name: readString7(base, "display_desc") || readString7(entry, "display_desc") || "\u8D44\u6E90\u5305",
+      name: readString8(base, "display_desc") || readString8(entry, "display_desc") || "\u8D44\u6E90\u5305",
       unit: "credits",
       remaining: creditsLimit - used,
       total: creditsLimit,
@@ -63676,7 +64214,7 @@ async function fetchTraeCreditBalance(credential, _product, fetcher = fetch) {
 }
 
 // vendor/channel-pack/src/account-probe.ts
-import { credentialRef as credentialRef10 } from "@deepseek-ai/dsh-credentials";
+import { credentialRef as credentialRef11 } from "@deepseek-ai/dsh-credentials";
 import { createUserMessage, LlmError as LlmError19 } from "@deepseek-ai/dsh-llm";
 
 // vendor/channel-pack/src/gemini-adapter.ts
@@ -64139,6 +64677,112 @@ async function persistGeminiProject(options) {
   }
 }
 
+// vendor/channel-pack/src/gemini-gate.ts
+var GEMINI_DEFAULT_MAX_CONCURRENT = 2;
+var GEMINI_MAX_CONCURRENT_ENV = "DSH_GEMINI_MAX_CONCURRENT";
+function resolveLimit() {
+  const raw = process.env[GEMINI_MAX_CONCURRENT_ENV];
+  const parsed = raw === void 0 || raw.trim() === "" ? Number.NaN : Number.parseInt(raw, 10);
+  return Number.isFinite(parsed) && parsed >= 1 ? Math.trunc(parsed) : GEMINI_DEFAULT_MAX_CONCURRENT;
+}
+var StreamGate = class {
+  limit;
+  active = 0;
+  waiting = [];
+  constructor(limit = resolveLimit()) {
+    this.limit = Number.isFinite(limit) ? Math.max(1, Math.trunc(limit)) : GEMINI_DEFAULT_MAX_CONCURRENT;
+  }
+  get capacity() {
+    return this.limit;
+  }
+  get inFlight() {
+    return this.active;
+  }
+  async acquire(signal) {
+    signal?.throwIfAborted();
+    if (this.active < this.limit) {
+      this.active += 1;
+      return this.makeRelease();
+    }
+    await new Promise((resolve2, reject) => {
+      const waiter = () => {
+        signal?.removeEventListener("abort", abort);
+        resolve2();
+      };
+      const abort = () => {
+        const index = this.waiting.indexOf(waiter);
+        if (index >= 0) this.waiting.splice(index, 1);
+        signal?.removeEventListener("abort", abort);
+        reject(signal?.reason ?? new DOMException("gemini: stream aborted while queued", "AbortError"));
+      };
+      this.waiting.push(waiter);
+      signal?.addEventListener("abort", abort, { once: true });
+      if (signal?.aborted) abort();
+    });
+    return this.makeRelease();
+  }
+  makeRelease() {
+    let used = false;
+    return () => {
+      if (used) return;
+      used = true;
+      this.active -= 1;
+      const next = this.waiting.shift();
+      if (next !== void 0) {
+        this.active += 1;
+        next();
+      }
+    };
+  }
+};
+var geminiStreamGate = new StreamGate();
+
+// vendor/channel-pack/src/gemini-models.ts
+var GEMINI_FALLBACK_MODEL_IDS = GEMINI_ALTERNATE_MODEL_IDS;
+var GEMINI_MODEL_CHAIN_ENV = "DSH_GEMINI_MODEL_CHAIN";
+var GEMINI_MODEL_COOLDOWN_MS = 45e3;
+function isModelUnavailable(status, text) {
+  if (status === 404) return false;
+  if (status === 429 || status === 503) return true;
+  const lower = text.toLowerCase();
+  return lower.includes("no capacity available") || lower.includes("resource_exhausted");
+}
+var GeminiModelHealth = class {
+  constructor(cooldownMs = GEMINI_MODEL_COOLDOWN_MS) {
+    this.cooldownMs = cooldownMs;
+  }
+  until = /* @__PURE__ */ new Map();
+  penalise(id, now = Date.now()) {
+    this.until.set(id, now + this.cooldownMs);
+  }
+  clear(id) {
+    this.until.delete(id);
+  }
+  isCoolingDown(id, now = Date.now()) {
+    const at = this.until.get(id);
+    if (at === void 0) return false;
+    if (now >= at) {
+      this.until.delete(id);
+      return false;
+    }
+    return true;
+  }
+  cooling() {
+    const now = Date.now();
+    return [...this.until.entries()].filter(([, at]) => at > now).map(([id]) => id);
+  }
+};
+var geminiModelHealth = new GeminiModelHealth();
+function buildModelChain(preferred, health = geminiModelHealth, extra = []) {
+  const override = process.env[GEMINI_MODEL_CHAIN_ENV];
+  const chain = override !== void 0 && override.trim() !== "" ? override.split(",").map((id) => id.trim()).filter((id) => id !== "") : [...GEMINI_FALLBACK_MODEL_IDS];
+  const ordered = [...new Set([preferred, ...chain, ...extra].map(geminiCanonicalModelId).filter((id) => id !== ""))];
+  return [
+    ...ordered.filter((id) => !health.isCoolingDown(id)),
+    ...ordered.filter((id) => health.isCoolingDown(id))
+  ];
+}
+
 // vendor/channel-pack/src/gemini-adapter.ts
 var GEMINI_MAX_ROTATE = 3;
 var GEMINI_RATE_LIMIT_COOLDOWN_MS = 6e4;
@@ -64324,7 +64968,8 @@ var GeminiAdapter = class extends LlmAdapter10 {
     }
     let credential = await this.options.resolveCredential(options.model);
     if (credential === void 0 || isGeminiExpired(credential)) {
-      await this.options.refresh();
+      const refreshAccountId = credential !== void 0 && this.options.accountPool !== void 0 ? await this.options.accountPool.findAccountIdByCredential(this.product.id, credential.access_token).catch(() => "") : "";
+      await this.options.refresh(refreshAccountId === "" ? void 0 : refreshAccountId);
       credential = await this.options.resolveCredential(options.model);
     }
     if (credential === void 0 || credential.access_token === "") {
@@ -64333,7 +64978,10 @@ var GeminiAdapter = class extends LlmAdapter10 {
     const requested = options.reasoningEffort === void 0 ? void 0 : String(options.reasoningEffort);
     const declared = entry === void 0 ? void 0 : geminiReasoningInfo(entry);
     const effort = requested !== void 0 && declared?.efforts.some((item) => String(item.id) === requested) === true ? requested : void 0;
-    const spec = geminiModelSpec(options.model, effort);
+    const modelChain = buildModelChain(options.model, geminiModelHealth);
+    let modelCursor = 0;
+    let activeModel = modelChain[modelCursor] ?? geminiCanonicalModelId(options.model);
+    let spec = geminiModelSpec(activeModel, effort);
     const images = await this.collectInlineImages(options.messages, entry, options.model);
     const sessionLane = this.options.sessionLane ?? GEMINI_SESSION_LANE_INFER;
     const sigStore = this.options.sigStore;
@@ -64358,6 +65006,7 @@ var GeminiAdapter = class extends LlmAdapter10 {
       lastBaseSessionId = base;
       return sessionBumps.get(base) ?? 0;
     };
+    const releaseGate = await geminiStreamGate.acquire(options.signal);
     try {
       while (true) {
         let project = this.options.project;
@@ -64433,6 +65082,7 @@ var GeminiAdapter = class extends LlmAdapter10 {
         }
         response = await checkQueuedResponse(response);
         if (response.ok) {
+          geminiModelHealth.clear(activeModel);
           if (response.body === null) {
             throw new LlmError18("gemini: \u54CD\u5E94\u7F3A\u5C11 body", "EMPTY_RESPONSE");
           }
@@ -64453,6 +65103,14 @@ var GeminiAdapter = class extends LlmAdapter10 {
         const text = await response.text().catch(() => "");
         lastFailure = { status: response.status, text };
         const status = response.status;
+        if (status === 404) {
+          if (!endpointSwitched) {
+            endpointSwitched = true;
+            endpointIdx = endpointIdx === 0 ? 1 : 0;
+            continue;
+          }
+          throw this.classifyFailure(status, text);
+        }
         if (isGeminiSignatureError(text) && !droppedSignatures) {
           droppedSignatures = true;
           continue;
@@ -64464,10 +65122,25 @@ var GeminiAdapter = class extends LlmAdapter10 {
             continue;
           }
         }
-        const endpointFirst = status === 403 || status === 404 || status === 400 && isGeminiSwitchableText(text);
+        const endpointFirst = status === 403 || status === 400 && isGeminiSwitchableText(text);
         const quotaLike = status === 429 || status === 400 && isGeminiQuotaText(text);
         if (status === 400 && isGeminiContextOverflow(text)) {
           throw this.classifyFailure(status, text);
+        }
+        if (isModelUnavailable(status, text)) {
+          geminiModelHealth.penalise(activeModel);
+          if (modelCursor < modelChain.length - 1) {
+            modelCursor += 1;
+            activeModel = modelChain[modelCursor];
+            spec = geminiModelSpec(activeModel, effort);
+            endpointIdx = 0;
+            endpointSwitched = false;
+            droppedSignatures = false;
+            this.options.logger?.warn?.(
+              `gemini: ${status} on ${modelChain[modelCursor - 1]}, retrying with ${activeModel}`
+            );
+            continue;
+          }
         }
         if ((endpointFirst || status === 429) && !endpointSwitched) {
           endpointSwitched = true;
@@ -64498,6 +65171,9 @@ var GeminiAdapter = class extends LlmAdapter10 {
               tried.add(next.entry.id);
               currentAccountId = next.entry.id;
               credential = next.credential;
+              modelCursor = 0;
+              activeModel = modelChain[modelCursor];
+              spec = geminiModelSpec(activeModel, effort);
               endpointIdx = 0;
               endpointSwitched = false;
               droppedSignatures = false;
@@ -64516,6 +65192,7 @@ var GeminiAdapter = class extends LlmAdapter10 {
     } finally {
       await sigStore?.flush().catch(() => {
       });
+      releaseGate();
       void lastFailure;
     }
   }
@@ -64567,7 +65244,7 @@ async function probeWithAdapter(entry, credential, modelId, timeoutMs) {
   if (!isSupportedProvider(entry.provider)) throw new Error("provider-unsupported: \u4E0D\u652F\u6301\u6B64\u6E20\u9053");
   const startedAt = Date.now();
   const signal = AbortSignal.timeout(timeoutMs);
-  const ref = credentialRef10(entry.credentialRef);
+  const ref = credentialRef11(entry.credentialRef);
   const lobsteraiProduct = lobsteraiProductById(entry.provider);
   const qoderProduct = qoderProductById(entry.provider);
   const clineProduct = clineProductById(entry.provider);
@@ -64791,122 +65468,6 @@ async function resetAllAccounts(pool, provider) {
     }
   }
   return { clearedCount, accountCount };
-}
-
-// vendor/channel-pack/src/backup.ts
-import { credentialRef as credentialRef11 } from "@deepseek-ai/dsh-credentials";
-
-// vendor/channel-pack/src/types.ts
-var BACKUP_FORMAT = "channel-pack/backup";
-var BACKUP_VERSION = 1;
-
-// vendor/channel-pack/src/backup.ts
-var BackupFormatError = class extends Error {
-};
-async function exportBackup(pool, credentials) {
-  const state = pool.getStateSnapshot();
-  const exported = {};
-  const warnings = [];
-  for (const entry of state.accounts) {
-    try {
-      const resolved = await credentials.resolve(credentialRef11(entry.credentialRef));
-      if (resolved === void 0) {
-        warnings.push(`${entry.id}: \u51ED\u636E\u672A\u914D\u7F6E`);
-      } else {
-        exported[entry.credentialRef] = resolved.value;
-      }
-    } catch (error) {
-      warnings.push(`${entry.id}: ${error instanceof Error ? error.message : String(error)}`);
-    }
-  }
-  const locks = sanitizePermanentLocks(pool.permanentLocksSnapshot());
-  return {
-    payload: {
-      format: BACKUP_FORMAT,
-      version: BACKUP_VERSION,
-      exportedAt: (/* @__PURE__ */ new Date()).toISOString(),
-      credentials: exported,
-      accounts: state.accounts,
-      disabledModels: state.disabledModels,
-      // 权威表 + Loomy 兼容字段**同源**（老版本只读后者，缺了会看到
-      // 「锁定悄悄失效」，而失效的后果是真把永久积分烧掉了）。
-      permanentLocks: locks,
-      loomyPermanentLocked: locks.loomy === true
-    },
-    warnings
-  };
-}
-function assertBackupPayload(value) {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) {
-    throw new BackupFormatError("\u5907\u4EFD\u5185\u5BB9\u4E0D\u662F\u5BF9\u8C61");
-  }
-  const record = value;
-  if (typeof record.format !== "string" || !/^[a-z][a-z0-9-]*\/backup$/i.test(record.format)) {
-    throw new BackupFormatError(`\u4E0D\u662F ${BACKUP_FORMAT} \u5907\u4EFD\u6587\u4EF6\uFF08format=${String(record.format)}\uFF09`);
-  }
-  if (record.version !== BACKUP_VERSION) {
-    throw new BackupFormatError(`\u4E0D\u652F\u6301\u7684\u5907\u4EFD\u7248\u672C\uFF1A${String(record.version)}\uFF08\u5F53\u524D\u652F\u6301 v${BACKUP_VERSION}\uFF09`);
-  }
-  if (typeof record.exportedAt !== "string") {
-    throw new BackupFormatError("\u5907\u4EFD\u7F3A\u5C11 exportedAt \u5B57\u6BB5");
-  }
-  if (typeof record.credentials !== "object" || record.credentials === null || Array.isArray(record.credentials)) {
-    throw new BackupFormatError("\u5907\u4EFD credentials \u5B57\u6BB5\u65E0\u6548");
-  }
-  if (!Array.isArray(record.accounts)) {
-    throw new BackupFormatError("\u5907\u4EFD accounts \u5B57\u6BB5\u65E0\u6548");
-  }
-  if (typeof record.disabledModels !== "object" || record.disabledModels === null || Array.isArray(record.disabledModels)) {
-    throw new BackupFormatError("\u5907\u4EFD disabledModels \u5B57\u6BB5\u65E0\u6548");
-  }
-  if (record.permanentLocks !== void 0 && (typeof record.permanentLocks !== "object" || Array.isArray(record.permanentLocks))) {
-    throw new BackupFormatError("\u5907\u4EFD permanentLocks \u5B57\u6BB5\u65E0\u6548");
-  }
-}
-function locksFromPayload(payload) {
-  if (payload.permanentLocks !== void 0) {
-    const locks = sanitizePermanentLocks(payload.permanentLocks);
-    if (locks.loomy === void 0 && payload.loomyPermanentLocked === true) locks.loomy = true;
-    return locks;
-  }
-  if (typeof payload.loomyPermanentLocked === "boolean") {
-    return payload.loomyPermanentLocked ? { loomy: true } : {};
-  }
-  return void 0;
-}
-async function importBackup(credentials, pool, raw) {
-  assertBackupPayload(raw);
-  const payload = raw;
-  const skipped = [];
-  let credentialsImported = 0;
-  for (const [refName, value] of Object.entries(payload.credentials)) {
-    if (typeof value !== "string") {
-      skipped.push(refName);
-      continue;
-    }
-    try {
-      await credentials.set(credentialRef11(refName), value);
-      credentialsImported++;
-    } catch (error) {
-      skipped.push(refName);
-    }
-  }
-  await pool.replaceAll(payload.accounts, payload.disabledModels, locksFromPayload(payload));
-  const now = Date.now();
-  const expiredAccounts = payload.accounts.filter(
-    (entry) => typeof entry.expiresAt === "number" && Number.isFinite(entry.expiresAt) && entry.expiresAt <= now
-  ).length;
-  const skippedSet = new Set(skipped);
-  const missingCredentials = payload.accounts.filter(
-    (entry) => !Object.prototype.hasOwnProperty.call(payload.credentials, entry.credentialRef) || skippedSet.has(entry.credentialRef)
-  ).length;
-  return {
-    credentialsImported,
-    accountsImported: payload.accounts.length,
-    skipped,
-    expiredAccounts,
-    missingCredentials
-  };
 }
 
 // vendor/channel-pack/src/opencode-rpc.ts
@@ -65266,7 +65827,7 @@ function isAllFailed(snapshot) {
 }
 
 // vendor/channel-pack/src/auto-checkin.ts
-import { existsSync as existsSync9, mkdirSync as mkdirSync7, readFileSync as readFileSync9, renameSync as renameSync7, writeFileSync as writeFileSync8 } from "node:fs";
+import { mkdirSync as mkdirSync7, readFileSync as readFileSync9, renameSync as renameSync7, writeFileSync as writeFileSync8 } from "node:fs";
 import { join as join8 } from "node:path";
 var AUTO_CHECKIN_FILE = "auto-checkin.json";
 var SCHEMA4 = "channel-pack/auto-checkin/v1";
@@ -65374,11 +65935,15 @@ var FileAutoCheckinStore = class {
   kind = "file";
   load() {
     try {
-      if (!existsSync9(this.path)) return { ...DEFAULT_AUTO_CHECKIN };
-      return sanitizeAutoCheckin(JSON.parse(readFileSync9(this.path, "utf-8")));
+      const raw = JSON.parse(readFileSync9(this.path, "utf-8"));
+      if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
+        throw new Error("\u81EA\u52A8\u7B7E\u5230\u914D\u7F6E\u5FC5\u987B\u662F\u5BF9\u8C61");
+      }
+      return sanitizeAutoCheckin(raw);
     } catch (error) {
-      this.logger?.warn(`[channel-pack] \u8BFB\u53D6 ${this.path} \u5931\u8D25\uFF0C\u81EA\u52A8\u7B7E\u5230\u6309\u9ED8\u8BA4\u8BBE\u7F6E\uFF08\u5F00\u542F\uFF09\u5904\u7406: ${String(error)}`);
-      return { ...DEFAULT_AUTO_CHECKIN };
+      if (error?.code === "ENOENT") return { ...DEFAULT_AUTO_CHECKIN };
+      this.logger?.warn(`[channel-pack] \u8BFB\u53D6 ${this.path} \u5931\u8D25\uFF0C\u81EA\u52A8\u7B7E\u5230\u5DF2\u5173\u95ED: ${String(error)}`);
+      return { ...DEFAULT_AUTO_CHECKIN, enabled: false };
     }
   }
   async save(doc) {
@@ -67861,11 +68426,10 @@ function registerChannelPackEndpoints(ctx, pool, lobsterai, qoder, qoderCn, trae
             if (!known.has(id)) catalog.push({ id, name: id });
           }
         }
+        const catalogSourceWithInfo = catalogSource;
         const value = {
-          // 目录来源：适配器能自述就用它的（Qoder 族区分 remote / static-snapshot），
-          // 否则按家族回退到快照说明。
           ...(() => {
-            const info = catalogSource?.catalogInfo?.();
+            const info = catalogSourceWithInfo?.catalogInfo?.();
             if (info !== void 0) return { catalog: info };
             return isQoderFamily(req.provider) ? { catalog: qoderCatalogInfo(requireQoderFamily(req.provider).product) } : {};
           })(),
@@ -68074,9 +68638,8 @@ function registerChannelPackEndpoints(ctx, pool, lobsterai, qoder, qoderCn, trae
        *   在冷缓存时会**后台**补拉，但不阻塞本次返回）；
        * - 账号用 `pool.listAccountsByProvider()`（同步读内存）。
        *
-       * ⚠️ **不得**改用 `pool.listAccounts()` —— 那个方法会对每个账号调
-       * `credentials.describe()`（异步 IO），8 个供应商逐个解析凭据会明显
-       * 拖慢设置页首屏，而我们**只需要计数**，不需要凭据状态。
+       * Gemini reserves an account before OAuth finishes. Check credentials only
+       * for Gemini so an authorization placeholder cannot count as connected.
        *
        * 适配器缺失（外部/旧适配器）时 `total = 0`、`closed = false`：
        * 保守判为「未关闭」，让用户可以尝试操作，而不是误报成已关闭。
@@ -68099,13 +68662,14 @@ function registerChannelPackEndpoints(ctx, pool, lobsterai, qoder, qoderCn, trae
             }
           }
           const entries = pool.listAccountsByProvider(provider);
+          const enabledEntries = entries.filter((entry) => entry.enabled !== false);
+          const geminiReady = provider === GEMINI.id ? (await Promise.all(enabledEntries.map((entry) => pool.resolveCredentialForAccount(entry.id)))).filter((credential) => typeof credential?.access_token === "string" && credential.access_token.length > 0).length : void 0;
           statuses[provider] = {
             models: { total, disabled },
             accounts: {
               total: entries.length,
-              // 与适配器一致的判据：`enabled !== false` 视为启用
-              //（老文档可能缺该字段，缺省语义等同启用）。
-              enabled: entries.filter((entry) => entry.enabled !== false).length
+              enabled: geminiReady ?? enabledEntries.length,
+              ...geminiReady === void 0 ? {} : { pending: enabledEntries.length - geminiReady }
             },
             closed: total > 0 && disabled === total
           };
@@ -68347,19 +68911,31 @@ function registerChannelPackEndpoints(ctx, pool, lobsterai, qoder, qoderCn, trae
       // 安全约定：加密在浏览器侧完成（PBKDF2 + AES-GCM），RPC 只接收/返回
       // 明文载荷；明文 JSON 不经过本层持久化与日志。
       case "backup.export": {
-        const result = await exportBackup(pool, ctx.credentials);
+        let result;
+        try {
+          result = await exportBackup(pool, ctx.credentials);
+        } catch (error) {
+          if (error instanceof BackupBusyError) return { ok: false, error: { code: "backup-busy", message: error.message } };
+          throw error;
+        }
         const value = {
           payload: result.payload,
           warnings: result.warnings
         };
         return { ok: true, value };
       }
-      // 导入 = 整体替换（还原快照，不是合并）。写入顺序刻意「先凭据、后账号池」：
-      // 账号池整体替换成功后，门控（hasLoggedInAccount）与黑名单立即反映新状态；
-      // 若凭据写入中途失败（非法 ref 等），只跳过该条、不中断整体。
       case "backup.import": {
         const req = payload;
-        const result = await importBackup(ctx.credentials, pool, req.payload);
+        let result;
+        try {
+          result = await importBackup(ctx.credentials, pool, req.payload);
+        } catch (error) {
+          if (error instanceof BackupBusyError) return { ok: false, error: { code: "backup-busy", message: error.message } };
+          if (error instanceof BackupFormatError) return { ok: false, error: { code: "backup-invalid", message: error.message } };
+          if (error instanceof BackupUnlinkedCredentialError) return { ok: false, error: { code: "backup-unlinked-credential", message: error.message } };
+          if (error instanceof BackupRecoveryError) return { ok: false, error: { code: "backup-recovery-needed", message: error.message } };
+          return { ok: false, error: { code: "backup-write-failed", message: "\u65E0\u6CD5\u5199\u5165\u5907\u4EFD\uFF0C\u539F\u8D26\u53F7\u548C\u8BBE\u7F6E\u5DF2\u4FDD\u7559" } };
+        }
         broadcastCatalogChanged(ctx);
         const value = {
           credentialsImported: result.credentialsImported,
@@ -68376,6 +68952,7 @@ function registerChannelPackEndpoints(ctx, pool, lobsterai, qoder, qoderCn, trae
       case "backup.status": {
         const state = pool.getStateSnapshot();
         const value = {
+          atomicImport: true,
           accounts: state.accounts.length,
           withoutExpiry: state.accounts.filter((entry) => entry.expiresAt === void 0).length
         };
@@ -68531,12 +69108,12 @@ function reply(rpcId, result) {
 
 // vendor/channel-pack/src/openai-gateway/server.ts
 import { createServer as createServer7 } from "node:http";
-import { randomUUID as randomUUID12 } from "node:crypto";
+import { randomUUID as randomUUID13 } from "node:crypto";
 import { homedir as homedir5 } from "node:os";
 import { join as join10 } from "node:path";
 
 // vendor/channel-pack/src/openai-gateway/auth.ts
-import { mkdirSync as mkdirSync8, readFileSync as readFileSync10, renameSync as renameSync8, writeFileSync as writeFileSync9, existsSync as existsSync10 } from "node:fs";
+import { mkdirSync as mkdirSync8, readFileSync as readFileSync10, renameSync as renameSync8, writeFileSync as writeFileSync9, existsSync as existsSync9 } from "node:fs";
 import { randomBytes as randomBytes11 } from "node:crypto";
 import { join as join9 } from "node:path";
 var KEY_FILE = "api-key";
@@ -68564,7 +69141,7 @@ function loadOrCreateApiKey(home, env = process.env) {
   try {
     renameSync8(temporary, path2);
   } catch (error) {
-    if (existsSync10(path2)) {
+    if (existsSync9(path2)) {
       const existing = readFileSync10(path2, "utf8").trim();
       if (KEY_PATTERN2.test(existing)) return { value: existing, fromEnv: false, path: path2 };
     }
@@ -68574,7 +69151,7 @@ function loadOrCreateApiKey(home, env = process.env) {
 }
 
 // vendor/channel-pack/src/openai-gateway/messages.ts
-import { randomUUID as randomUUID9 } from "node:crypto";
+import { randomUUID as randomUUID10 } from "node:crypto";
 import { createToolResultMessage, ReasoningEffortId as ReasoningEffortId12 } from "@deepseek-ai/dsh-llm";
 
 // vendor/channel-pack/src/openai-gateway/images.ts
@@ -68763,7 +69340,7 @@ function gatewaySource() {
   return { kind: "plugin:dsh-openai-gateway" };
 }
 function createGatewayMessage(role, content, source) {
-  return { id: randomUUID9(), role, content, source };
+  return { id: randomUUID10(), role, content, source };
 }
 function createGatewayToolMessage(toolCallId, content, isError) {
   return createToolResultMessage({
@@ -68937,11 +69514,11 @@ function findCaseInsensitiveSuggestion(requested, catalog) {
 }
 
 // vendor/channel-pack/src/openai-gateway/responses.ts
-import { createHash as createHash8, randomUUID as randomUUID11 } from "node:crypto";
+import { createHash as createHash8, randomUUID as randomUUID12 } from "node:crypto";
 import { ReasoningEffortId as ReasoningEffortId13 } from "@deepseek-ai/dsh-llm";
 
 // vendor/channel-pack/src/openai-gateway/stream.ts
-import { randomUUID as randomUUID10 } from "node:crypto";
+import { randomUUID as randomUUID11 } from "node:crypto";
 
 // vendor/channel-pack/src/openai-gateway/usage.ts
 function count(value) {
@@ -69087,7 +69664,7 @@ function consumeChunk(state, chunk) {
       return void 0;
   }
 }
-async function* toOpenAiSse(chunks, requestId = `chatcmpl-${randomUUID10()}`, model, suggest) {
+async function* toOpenAiSse(chunks, requestId = `chatcmpl-${randomUUID11()}`, model, suggest) {
   const state = { content: "", reasoning: "", tools: /* @__PURE__ */ new Map(), nextToolIndex: 0 };
   try {
     for await (const chunk of chunks) {
@@ -69141,7 +69718,7 @@ async function* toOpenAiSse(chunks, requestId = `chatcmpl-${randomUUID10()}`, mo
     yield "data: [DONE]\n\n";
   }
 }
-async function collectOpenAiCompletion(chunks, requestId = `chatcmpl-${randomUUID10()}`, model, suggest) {
+async function collectOpenAiCompletion(chunks, requestId = `chatcmpl-${randomUUID11()}`, model, suggest) {
   const state = { content: "", reasoning: "", tools: /* @__PURE__ */ new Map(), nextToolIndex: 0 };
   try {
     for await (const chunk of chunks) {
@@ -69474,7 +70051,7 @@ async function toResponsesGenerateOptions(body, signal, reasoningEffortOverride,
   };
 }
 function hexId() {
-  return randomUUID11().replaceAll("-", "");
+  return randomUUID12().replaceAll("-", "");
 }
 function itemId(kind) {
   if (kind === "reasoning") return `rs_${hexId()}`;
@@ -70151,7 +70728,7 @@ function createOpenAiGateway(options) {
       });
       const stream = options.llm.stream(markGatewayChannel(generate));
       const fullId = `${route.provider}/${route.model}`;
-      const responseId = `resp_${randomUUID12().replaceAll("-", "")}`;
+      const responseId = `resp_${randomUUID13().replaceAll("-", "")}`;
       if (body.stream === true) {
         writeSseHead(response);
         for await (const event of toResponsesSse(stream, responseId, fullId, body, makeSuggestion(fullId))) {
@@ -70479,7 +71056,7 @@ function installLoopResume(ctx) {
 }
 
 // vendor/channel-pack/src/token-ledger-store.ts
-import { existsSync as existsSync11, mkdirSync as mkdirSync9, readFileSync as readFileSync11, renameSync as renameSync9, writeFileSync as writeFileSync10 } from "node:fs";
+import { existsSync as existsSync10, mkdirSync as mkdirSync9, readFileSync as readFileSync11, renameSync as renameSync9, writeFileSync as writeFileSync10 } from "node:fs";
 import { join as join11 } from "node:path";
 var TOKEN_LEDGER_FILE = "token-ledger.json";
 var TOKEN_LEDGER_DAYS = 90;
@@ -70529,7 +71106,7 @@ var FileLedgerStore = class {
   readFile() {
     const out = /* @__PURE__ */ new Map();
     try {
-      if (!existsSync11(this.path)) return out;
+      if (!existsSync10(this.path)) return out;
       const parsed = JSON.parse(readFileSync11(this.path, "utf-8"));
       if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return out;
       const record = parsed;
@@ -71723,6 +72300,7 @@ async function* consumeMinimaxSse(options) {
           type: "tool-call-delta",
           index,
           id: ToolCallId8(state?.toolId ?? ""),
+          ...state?.toolName !== void 0 ? { name: state.toolName } : {},
           argumentsDelta: d.partial_json
         };
       }
@@ -72723,7 +73301,7 @@ var GeminiAuth = class extends Service11 {
 
 // vendor/channel-pack/src/gemini-sigstore.ts
 import { createHash as createHash10 } from "node:crypto";
-import { existsSync as existsSync12, mkdirSync as mkdirSync10, readFileSync as readFileSync12, renameSync as renameSync10, writeFileSync as writeFileSync11 } from "node:fs";
+import { existsSync as existsSync11, mkdirSync as mkdirSync10, readFileSync as readFileSync12, renameSync as renameSync10, writeFileSync as writeFileSync11 } from "node:fs";
 import { dirname as dirname2, join as join12 } from "node:path";
 var GEMINI_SIG_FILE = "gemini-sigs.json";
 var GEMINI_SIG_MAX_ENTRIES = 2e3;
@@ -72846,7 +73424,7 @@ var GeminiSigStore = class {
     const out = /* @__PURE__ */ new Map();
     if (this.path === void 0) return out;
     try {
-      if (!existsSync12(this.path)) return out;
+      if (!existsSync11(this.path)) return out;
       const parsed = JSON.parse(readFileSync12(this.path, "utf-8"));
       if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return out;
       for (const [key, value] of Object.entries(parsed)) {
@@ -73987,6 +74565,9 @@ function apply(ctx, config = {}) {
     onQueueAccountSwitch: () => {
       ctx.logger?.info?.(`[channel-pack] ${QODER.displayName} \u6392\u961F\u65F6\u5DF2\u5C1D\u8BD5\u5207\u6362\u8D26\u53F7`);
     },
+    onQueueWait: (state) => {
+      ctx.logger?.info?.(`[channel-pack] ${QODER.displayName} \u6A21\u578B\u6392\u961F\u4E2D\uFF0C\u5C06\u7B49\u5F85 ${Math.ceil(state.retryAfterMs / 1e3)} \u79D2\u540E\u91CD\u8BD5\uFF08\u7B2C ${state.attempt} \u6B21\uFF09`);
+    },
     onQueueRotationFailure: (reason) => {
       ctx.logger?.warn?.(`[channel-pack] ${QODER.displayName} \u6392\u961F\u6362\u53F7\u5931\u8D25\uFF0C\u5C06\u7EE7\u7EED\u7B49\u5F85\u5E76\u91CD\u8BD5`);
       if (reason !== void 0) ctx.logger?.debug?.(`[channel-pack] ${QODER.id} queue rotation detail: ${String(reason)}`);
@@ -74040,6 +74621,9 @@ function apply(ctx, config = {}) {
     },
     onQueueAccountSwitch: () => {
       ctx.logger?.info?.(`[channel-pack] ${QODER_CN.displayName} \u6392\u961F\u65F6\u5DF2\u5C1D\u8BD5\u5207\u6362\u8D26\u53F7`);
+    },
+    onQueueWait: (state) => {
+      ctx.logger?.info?.(`[channel-pack] ${QODER_CN.displayName} \u6A21\u578B\u6392\u961F\u4E2D\uFF0C\u5C06\u7B49\u5F85 ${Math.ceil(state.retryAfterMs / 1e3)} \u79D2\u540E\u91CD\u8BD5\uFF08\u7B2C ${state.attempt} \u6B21\uFF09`);
     },
     onQueueRotationFailure: (reason) => {
       ctx.logger?.warn?.(`[channel-pack] ${QODER_CN.displayName} \u6392\u961F\u6362\u53F7\u5931\u8D25\uFF0C\u5C06\u7EE7\u7EED\u7B49\u5F85\u5E76\u91CD\u8BD5`);
@@ -74319,6 +74903,11 @@ function apply(ctx, config = {}) {
       if (available2) {
         reportLedgerAccount(GEMINI.id, available2.entry.id);
         return available2.credential;
+      }
+      const anyAccount = await pool.getAvailableAccount(GEMINI.id, "");
+      if (anyAccount) {
+        reportLedgerAccount(GEMINI.id, anyAccount.entry.id);
+        return anyAccount.credential;
       }
       const resolved = await ctx.credentials.resolve(credentialRef16(GEMINI.defaultCredentialRef));
       if (!resolved) return void 0;

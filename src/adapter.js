@@ -90,6 +90,20 @@ export const ROUTE_REGION = 'our-free-model-region'
 export const ACCOUNT_CHANNEL_PROVIDERS = Object.freeze([
   'lobsterai', 'qoder', 'qodercn', 'trae', 'cline', 'loomy', 'raccoon', 'minimax', 'zcode', 'gemini',
 ])
+const RENEWABLE_ACCOUNT_PROVIDERS = new Set(['lobsterai', 'qoder', 'qodercn', 'trae', 'minimax', 'gemini'])
+
+export function accountChannelAuthState(accounts = []) {
+  const publicAccounts = accounts.filter(account => typeof account?.id === 'string' && typeof account.provider === 'string').map(account => ({
+    id: account.id, provider: account.provider, enabled: account.enabled !== false,
+    needsReauth: RENEWABLE_ACCOUNT_PROVIDERS.has(account.provider) && account.refreshable === false,
+  }))
+  const needsReauth = new Set()
+  for (const provider of RENEWABLE_ACCOUNT_PROVIDERS) {
+    const enabled = publicAccounts.filter(account => account.provider === provider && account.enabled)
+    if (enabled.length > 0 && enabled.every(account => account.needsReauth)) needsReauth.add(provider)
+  }
+  return { accounts: publicAccounts, needsReauth }
+}
 const isAccountChannelEntry = entry => entry?.accountChannel === true
   && ACCOUNT_CHANNEL_PROVIDERS.includes(entry.accountProvider)
 
@@ -118,6 +132,7 @@ export function accountChannelCatalog(runtime) {
     return [{
       id: `account:${row.id}`, name: typeof row.name === 'string' && row.name !== '' ? row.name : row.id,
       channel: provider, accountChannel: true, accountProvider: provider, accountModel: model, accountModelId: row.id,
+      needsReauth: row.needsReauth === true,
       contextWindow: capacity(row.contextWindow ?? row.context_window, 131072),
       maxOutput: capacity(row.maxOutput ?? row.max_tokens, 8192),
       vision: row.vision === true || row.inputModalities?.includes('image') === true || row.input?.includes('image') === true,
@@ -128,12 +143,17 @@ export function accountChannelCatalog(runtime) {
 }
 
 /** Host seam: call existing provider registrations directly, never our own route. */
-export function createAccountChannelBridge(llm, onCatalogChanged = () => {}) {
+export function createAccountChannelBridge(llm, onCatalogChanged = () => {}, accounts = () => []) {
   let rows = []
+  let auth = accountChannelAuthState()
   let refreshing
   let stopped = false
   return {
     catalog: () => rows,
+    state: () => ({
+      accounts: auth.accounts,
+      providers: Object.fromEntries(ACCOUNT_CHANNEL_PROVIDERS.map(provider => [provider, { needsReauth: auth.needsReauth.has(provider) }])),
+    }),
     async refresh() {
       if (stopped || typeof llm?.listModels !== 'function') return rows
       if (refreshing) return refreshing
@@ -154,7 +174,9 @@ export function createAccountChannelBridge(llm, onCatalogChanged = () => {}) {
             }))
           } catch { return [] } // A removed/unmounted provider contributes no rows.
         }))
-        const next = groups.flat()
+        const nextAuth = accountChannelAuthState(await accounts())
+        const next = groups.flat().map(row => ({ ...row, needsReauth: nextAuth.needsReauth.has(row.id.split('/')[0]) }))
+        if (!stopped) auth = nextAuth
         if (!stopped && JSON.stringify(next) !== JSON.stringify(rows)) {
           rows = next
           onCatalogChanged()
@@ -634,7 +656,11 @@ export class FreeModelAdapter {
     // 一次逻辑回合的丢弃内容告警只由首个 payload 收集。检查点估算和续写段都要另建
     // 一份 payload，共用同一个数组会让 `image-dropped` 按 build 次数重复累积，还会
     // 让已经交出去的首段样本跟着后面的 build 一起变长。
-    const payloadFor = (input, ceiling, sink, savingsSink) => {
+    // Async on purpose: Headroom, the one saver that talks to a compression
+    // proxy, can only be awaited from here — which is also what lets it tell
+    // a real dispatch from a size estimate (`dispatch` below) and skip the
+    // network for the latter.
+    const payloadFor = async (input, ceiling, recovering, sink, savingsSink) => {
       const payload = buildPayload(wire, entry.id, input, options, ceiling, resolveImage, sink)
       if (declared.length > 0) payload.tools = declared
       if (typeof options.temperature === 'number' && Number.isFinite(options.temperature)) payload.temperature = options.temperature
@@ -658,7 +684,11 @@ export class FreeModelAdapter {
       // they report and the fingerprint's rename map both describe the body that
       // actually ships. Applied on estimation builds too — the checkpoint size
       // gate has to measure the payload it is gating, not a fatter draft of it.
-      const savings = applyTokenSavers(payload, wire, saverConfig(settings))
+      const savings = await applyTokenSavers(payload, wire, saverConfig(settings), {
+        dispatch: savingsSink !== undefined,
+        signal: options.signal,
+        model: entry.id,
+      })
       if (savingsSink !== undefined) savingsSink.report = savings
       return payload
     }
@@ -673,7 +703,7 @@ export class FreeModelAdapter {
       const attemptStarted = Date.now()
       const recovering = attempt === 1
       const savingsSink = {}
-      let payload = payloadFor(attemptMessages, attemptBudget, recovering ? [] : warnings, savingsSink)
+      let payload = await payloadFor(attemptMessages, attemptBudget, recovering, recovering ? [] : warnings, savingsSink)
       attemptSavings = savingsSink.report ?? null
       // Enhancement extensions see the harness body after every lane's own
       // shaping but before the free lane's fingerprint — they rewrite the
@@ -848,7 +878,7 @@ export class FreeModelAdapter {
             ? continuationMessages(messages, outcome.answerText)
             : recoveryMessages(messages, outcome.reasoningText)
           if (continuationBudget >= MIN_BUDGET
-            && checkpointFits(payloadFor(nextMessages, continuationBudget, []), entry, maxTokensCut ? outcome.answerText : outcome.reasoningText, continuationBudget)) {
+            && checkpointFits(await payloadFor(nextMessages, continuationBudget, true, []), entry, maxTokensCut ? outcome.answerText : outcome.reasoningText, continuationBudget)) {
             record(false, outcome, { truncated: true, recoveryScheduled: true })
             this.deps.warn?.(maxTokensCut
               ? 'our-free-model: the answer hit the output token ceiling; continuing once from where it stopped'
@@ -1230,7 +1260,8 @@ function savingsFields(report) {
   if (report === null || report === undefined) return {}
   const saved = Number(report.saved) || 0
   const promptInjected = report.prompt?.injected === true
-  if (saved === 0 && promptInjected !== true) return {}
+  const headroomApplied = report.headroom?.applied === true
+  if (saved === 0 && promptInjected !== true && headroomApplied !== true) return {}
   return {
     savings: {
       saved,
@@ -1241,6 +1272,15 @@ function savingsFields(report) {
       bytesAfter: Number(report.bytesAfter) || 0,
       blocks: Array.isArray(report.rtk?.hits) ? report.rtk.hits.length : 0,
       ...promptInjected ? { prompt: report.prompt.families ?? [] } : {},
+      // In the proxy's own unit (tokens), never folded into the byte counters.
+      // `applied` rides along because the accumulator counts calls from it —
+      // without it the savings total grew while the call count stayed at zero,
+      // and "1,200 tokens saved over 0 calls" is a number nobody can audit.
+      ...report.headroom?.applied === true ? { headroom: {
+        applied: true,
+        saved: Number(report.headroom.saved) || 0,
+        ...report.headroom.phantom === true ? { phantom: true } : {},
+      } } : {},
     },
   }
 }

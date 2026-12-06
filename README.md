@@ -4,11 +4,11 @@
 # dsh-our-free-model
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-263146?style=flat-square)](LICENSE)
-![Version](https://img.shields.io/badge/version-2.9.3-2f6f4f?style=flat-square)
-![Upstream](https://img.shields.io/badge/upstream-Ebony--Vinyl%2Fdsh--our--free--model-4b6fff?style=flat-square)
+![Version](https://img.shields.io/badge/version-3.0.0-2f6f4f?style=flat-square)
+![Upstream](https://img.shields.io/badge/upstream-Ebony--Vinyl%2Fdsh--our--free--model%40v3.0.0-4b6fff?style=flat-square)
 
 面向 **DeepSeek Harness（DSH / DSH NEXT）** 与独立本地运行时的多模型聚合及通道接入插件。  
-本仓库为基于上游 [Ebony-Vinyl/dsh-our-free-model](https://github.com/Ebony-Vinyl/dsh-our-free-model) 的个人维护分支，在同步上游核心架构的基础上，持续维护 WorkBuddy / CodeArts 通道、Qoder 实时目录探测、运行时稳定性修复及精简前端界面。
+本仓库为基于上游 [Ebony-Vinyl/dsh-our-free-model](https://github.com/Ebony-Vinyl/dsh-our-free-model) 的个人维护分支，在完整同步上游 **`v3.0.0`** 核心能力的基础上，持续维护 WorkBuddy / CodeArts 通道、Qoder 实时目录探测与 UMID 适配、自动签到状态细化、运行时稳定性修复及精简前端界面。
 
 </div>
 
@@ -16,10 +16,10 @@
 
 ## 仓库定位与分支说明
 
-- **维护仓库**：[tom613951/dsh-our-free-model](https://github.com/tom613951/dsh-our-free-model)（当前版本 `2.9.3`，基于上游提交 `38e70ee`）
+- **维护仓库**：[tom613951/dsh-our-free-model](https://github.com/tom613951/dsh-our-free-model)（当前版本 `3.0.0`，已同步上游 Release `v3.0.0` / 提交 `04976f4`）
 - **运行形态**：
   - **DSH 插件宿主**（`index.js` / `client.js`）：作为 Cordis 插件挂载至 `dsh` / `DSH NEXT`，无需修改宿主内核即可暴露模型适配器与控制面板（`/api/our-free-model/*`）。
-  - **独立本地服务**（`packages/standalone`）：可脱离 DSH 独立运行，提供兼容 OpenAI Chat Completions、OpenAI Responses 与 Anthropic Messages 的本地 HTTP 网关及独立管理后台。
+  - **独立本地服务**（`packages/standalone`）：可脱离 DSH 独立运行，提供兼容 OpenAI Chat Completions、OpenAI Responses 与 Anthropic Messages 的本地 HTTP 网关及独立管理控制台。
 
 ---
 
@@ -27,15 +27,18 @@
 
 1. **完整保留并修复 WorkBuddy / CodeArts 通道**
    - 保留 `CodeArts`（华为云）、`WorkBuddy 国内版`（`copilot.tencent.com` / CodeBuddy 端点）与 `WorkBuddy 国际版`（`workbuddy.ai`），共计 **13 个内置账号接入通道**。
-   - 补充 `WorkBuddy 国际版` 会话保活心跳机制。
+   - 保留 `WorkBuddy 国际版` 会话保活心跳机制。
    - 修复 `CodeArts` 流式响应中混入 `502 Bad Gateway` HTML 或网络超时（`ChannelNetworkError` / `TimeoutError`）时的错误分类与可重试判定，避免误判渠道不可用。
-2. **Qoder / Qoder CN 实时目录探测与 UMID 适配**
-   - 通过内置 WASM 签名模块（`vendor/channel-pack/qoder-auth-wasm.wasm`）调用 `qodercontext_prepareRequest` 实时拉取远程可用模型清单，替代静态模型快照。
-   - 集成 UMID 自动获取与本地缓存机制，并完善 `HungerG`（`hmodel`）实时配额与免费额度展示。
-3. **`pnpm` 硬链接安装兼容性修复**
-   - 修复 `src/plugin-platform/artifacts/index.mjs` 与 `src/plugin-platform/production-bundle.mjs` 中对随包只读文件（`consumer/`、`packages/plugin-sdk/`、`vendor/ofm-native/`）强制校验 `stat.nlink === 1` 的问题，解决 **DSH NEXT** 默认 `pnpm` 内容寻址硬链接安装下启动报 `ARTIFACT_VERIFIER_FILE_UNSAFE` 导致插件未加载的故障；同时继续保留祖先与文件符号链接拒绝、字节长度核对及 SHA-256 锁清单校验，并保持运行时私有存储目录的 `nlink === 1` 严格边界。
-4. **控制面板精简**
-   - 剔除内置第三方中转站推广入口、外部推荐项目页（`picks`）与高开销视觉模糊/特效，保留 **12 个核心功能标签页**，保持页面结构简洁与交互流畅。
+2. **Qoder / Qoder CN 实时目录探测、UMID 与 `HungerG` 适配**
+   - 同时融合本地 WASM 签名（`qodercontext_prepareRequest` + `prepareAuthRequest`）的实时目录探测、`model.refresh` 手动刷新与多域名回退，支持 `HungerG`（`hmodel`）免费标识及 UMID 自动获取与本地缓存。
+3. **每日自动签到状态细分与前端展示优化**
+   - `auto-checkin` 区分可重试失败与终态风控/无积分（`nonRetryableFailed`），支持 Qoder 10:00 前后 `inactive` 判定及按渠道生成汇总 `channelSummaries` 与单账号 `logger.warn` 记录。
+   - 控制面板与独立控制台均支持不截断显示上次结果并展开各渠道明细状态标签。
+4. **`pnpm` 硬链接安装兼容性修复**
+   - 采用上游与本分支联合验证的包完整性校验方案，允许随包只读制品存在内容寻址硬链接（解决 **DSH NEXT** `pnpm` 硬链接安装下报错无法加载的问题），同时严格拒绝祖先/文件符号链接并保留运行时数据目录 `nlink === 1` 边界。
+5. **同步上游 `v3.0.0` 新特性并精简界面**
+   - 完整同步：扩展市场发布包安装、Headroom 上下文压缩接入、俄语（`ru`）界面、双行分组导航与暗色/实体分层样式、默认开启的 GitHub 反馈收集器（`FEEDBACK_ENABLED = true`）、隐私与本机订阅发现显式授权说明、原子化账号备份及 Fail-Closed `FileAutoCheckinStore`。
+   - 精简剔除：移除内置第三方中转站横幅、外部推荐项目页（`picks`）、高开销 `backdrop-filter` 毛玻璃与「视觉特效」开关，保留 **13 个功能页**（12 个核心页 + `feedback` 开关页），交互轻快直接；仓库 Star 入口指向本维护仓库。
 
 ---
 
@@ -54,13 +57,13 @@
 
 - **命名降级链（`combo:<name>`）**：跨车道组合模型，支持 `fallback` 顺序回退与 `round-robin` 轮询粘滞策略；首字正文输出前失败自动透明切换。
 - **推理强度透传与预算控制**：对声明档位菜单的模型原样下发 `reasoning_effort`；对其余支持思考的模型按 Light / Balanced / Deep 阶梯映射真实输出 Token 上限。
-- **Token 优化与本地应答**：内置基于 RTK 规则的 `tool_result` 上下文压缩、可选提示词精简模式（`caveman` / `ponytail`，默认关闭），以及 5 类本地直答逻辑。
+- **Token 优化与 Headroom 压缩**：内置基于 RTK 规则的 `tool_result` 上下文压缩、可选提示词精简模式（`caveman` / `ponytail`，默认关闭）、可选接入本机 `headroom` 代理整段压缩，以及 5 类本地直答逻辑。
 
 ### 3. 本地多协议网关与安全边界
 
 - **多协议端点**：统一暴露 `/v1/chat/completions`、`/v1/responses`、`/v1/messages`（Anthropic Messages）、`/v1/messages/count_tokens` 与 `/v1/models`。
 - **局域网中继隔离**：渠道网关默认绑定回环地址，可选启用受控局域网转发中继，使用独立签发与可轮换的中继密钥，原始上游凭据不离开宿主进程。
-- **扩展运行平台（`src/plugin-platform`）**：消费锁定原生扩展包 `vendor/ofm-native`（内置 22 个 F06 校验包：18 Provider、3 Middleware、1 Tool），支持 Worker 隔离与权限声明校验。
+- **扩展运行平台（`src/plugin-platform`）**：消费锁定原生扩展包 `vendor/ofm-native`（内置 22 个 F06 校验包：18 Provider、3 Middleware、1 Tool），支持 Worker 隔离、市场发布包安装与权限声明校验。
 
 ---
 
@@ -115,15 +118,19 @@ npm run typecheck:standalone
 
 # 构建产物体积与源码一致性校验
 npm run build:release-platform -- --check
+npm run channel-pack -- --check
+npm run build:standalone-channels -- --check
 npm run build:standalone-ui -- --check
-npm run build:channel-pack -- --check
 npm run build:legacy-payload -- --check
+
+# 客户端文案与样式静态检查
+node scripts/client-lint.mjs
 
 # 离线回归测试（contributor 模式）
 node scripts/test-all.mjs --mode contributor
 
 # 插件平台硬链接与运行时测试
-node --test src/plugin-platform/tests/pnpm-hardlink-package.test.mjs src/plugin-platform/tests/runtime.test.mjs
+node --test src/plugin-platform/tests/pnpm-hardlink-package.test.mjs
 ```
 
 > 注：`src/plugin-platform/tests/` 中部分扩展包构建与安装集成测试依赖外部兄弟仓库 `../ofm-extensions`，在仅克隆本仓库的环境下会自动报模块路径缺失，属于预期行为。

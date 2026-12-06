@@ -30,6 +30,7 @@ window.__ModuleLoader__.load({
     const NS = 'settings.ourFreeModel'
     const inject = ['slots', 'locale']
 
+
     // ── copy ──────────────────────────────────────────────────────────────────
     const DICT = {
       zh: {
@@ -144,6 +145,10 @@ window.__ModuleLoader__.load({
         'eac.cancelFailed': '无法确认取消登录，请稍后重试。',
         'eac.pillUnverified': '暂时无法核验',
         'eac.intro': 'EAC 渠道的对话在服务器侧校验授权：用 GitHub 登录，并给 {repo} 点一个 Star，即可解锁。登录在浏览器里完成，无需复制粘贴；取消 Star 后授权会自动失效。',
+        'eac.requestBodyNotice': '使用 EAC 协付渠道时，整形后的完整请求体会发送到 EAC 网关，包含提示词、上下文、工具结果与附件。网关运营方可以看到请求正文；其留存、训练使用和删除政策仍待运营方说明。',
+        'eac.requestBodyAck': '我理解 EAC 会看到请求正文',
+        'eac.requestBodyRecorded': '已在此浏览器记录知悉；此记录不会发送到网关。',
+        'eac.requestBodySaveFailed': '浏览器无法保存知悉记录，可稍后重试。',
         'eac.login': '使用 GitHub 登录',
         'eac.starting': '正在打开浏览器…',
         'eac.waiting': '已打开浏览器授权页；若没有自动打开，请手动访问下面的地址完成授权。完成后本页会自动确认。',
@@ -441,6 +446,12 @@ window.__ModuleLoader__.load({
         'nav.tab.free': '免费模型',
         'nav.tab.eac': 'EAC 模型',
         'nav.tab.channels': 'EAC router',
+        'nav.group.models': '模型',
+        'nav.group.channels': '渠道',
+        'nav.group.tuning': '调优',
+        'nav.group.ops': '运维',
+        'nav.group.about': '关于',
+        'nav.menu': '导航',
         'star.cta': '点个 Star',
         'star.title': '在 GitHub 上给本仓库点 Star',
         // ── 反馈与许愿 ────────────────────────────────────────────────────────
@@ -675,9 +686,11 @@ window.__ModuleLoader__.load({
         'chan.model.enabledCount': '已开启 {enabled}/{total}',
         'chan.model.allScope': '仅操作当前渠道的全部模型',
         'chan.model.snapshot': '模型来源：静态目录快照（{date}）。模型、倍率及免费状态可能已过期，仅供参考，不代表当前价格或实际扣费。',
-        'chan.model.live': '模型来源：实时目录探测（{at}）。',
-        'chan.model.refresh': '刷新模型',
+        'chan.model.refreshUnavailable': '远端目录刷新暂不可用：尚无已验证且获授权的目录请求契约。刷新账号、余额或签到不会更新此快照。请在 Qoder 官方客户端核对当前模型和价格。',
         'chan.model.snapshotPrice': '快照参考：{name}',
+        'chan.model.live': '模型来源：官方实时目录（{time} 拉取）。模型与倍率仅代表该次目录下发时刻，仅供参考，不代表当前价格或实际扣费。',
+        'chan.model.liveNote': '目录已通过官方 models.list 实时接口刷新；重新打开模型页会按需更新。',
+        'chan.model.refresh': '刷新模型',
         'chan.error': '操作失败：{reason}',
         'chan.confirm.delete': '移除账号 {name}？该账号的凭据会一并删除。',
         'chan.rpc.unavailable': '宿主未提供 connection 服务，渠道操作暂不可用。',
@@ -760,6 +773,7 @@ window.__ModuleLoader__.load({
         'gw.portNote': '端口可用环境变量 DSH_OPENAI_GATEWAY_PORT 调整。',
         'gw.relayTitle': '局域网转发（本插件中继）',
         'gw.relayHint': '把网关再暴露到一个可选的地址与端口：调用方用下面的中继密钥，网关自身只监听本机。',
+        'gw.relayUnavailable': '当前宿主没有提供转发接口（/chan-gateway），局域网转发暂不可配置。',
         'gw.relaySwitch': '启用局域网转发',
         'gw.relayBind': '监听地址',
         'gw.bindLocal': '仅本机（127.0.0.1）',
@@ -988,6 +1002,20 @@ window.__ModuleLoader__.load({
         'saver.rtk': 'RTK 工具输出压缩',
         'saver.rtkWhat': '压缩的是工具结果：git diff / status / log、grep、find、ls、tree、构建日志、带行号的文件转储，以及重复的日志行。',
         'saver.rtkSafety': '安全边界：报错的工具结果原样保留，小体积内容不碰，替换只在新文本更小且非空时发生——压缩结果永远不会比原文更大。',
+        'saver.headroomTitle': '压缩上下文（Headroom）',
+        'saver.headroomWhat': '把整段上下文交给外部 headroom 服务重编码，默认 http://localhost:8787。本插件不内置该服务，默认关闭；服务不可达、超时或返回不符时整体放行，请求照发，理由写入诊断。',
+        'saver.headroom': '启用 Headroom',
+        'saver.headroomTest': '连接测试',
+        'saver.headroomTesting': '测试中…',
+        'saver.headroomUntested': '未连接',
+        'saver.headroomOk': '已连接',
+        'saver.headroomFailed': '连接失败',
+        'saver.headroomUrl': '服务地址',
+        'saver.headroomUrlPlaceholder': 'http://localhost:8787',
+        'saver.headroomTimeout': '超时（毫秒）',
+        'saver.headroomUsers': '压缩用户消息',
+        'saver.headroomUsersHint': '开启后，用户轮次也会参与压缩；默认只压工具输出一侧。',
+        'saver.headroomProbed': '已探测，结果见状态。',
         'saver.promptTitle': '提示词压缩',
         'saver.promptHint': '在系统提示里追加一条写作指令。这是唯一能减少输出 Token 的压缩，因为它改变的是模型怎么写。',
         'saver.caveman': 'Caveman',
@@ -1262,6 +1290,10 @@ window.__ModuleLoader__.load({
         'eac.cancelFailed': 'Could not confirm cancellation. Please try again.',
         'eac.pillUnverified': 'Temporarily unable to verify',
         'eac.intro': 'EAC turns are checked server-side: sign in with GitHub and star {repo} to unlock them. The browser does the work — nothing to paste — and removing the star revokes access automatically.',
+        'eac.requestBodyNotice': 'The EAC shared lane sends the complete shaped request body to the EAC gateway, including prompts, context, tool results and attachments. The gateway operator can see the request body. Its retention, training-use and deletion policies still require an operator statement.',
+        'eac.requestBodyAck': 'I understand EAC can see the request body',
+        'eac.requestBodyRecorded': 'Acknowledged in this browser. This record is not sent to the gateway.',
+        'eac.requestBodySaveFailed': 'This browser could not save the acknowledgement. Please retry later.',
         'eac.login': 'Sign in with GitHub',
         'eac.starting': 'Opening the browser…',
         'eac.waiting': 'The authorization page is open; if the browser did not come up, visit the address below to finish. This page confirms automatically.',
@@ -1503,6 +1535,12 @@ window.__ModuleLoader__.load({
         'nav.tab.free': 'Free models',
         'nav.tab.eac': 'EAC models',
         'nav.tab.channels': 'EAC router',
+        'nav.group.models': 'Models',
+        'nav.group.channels': 'Channels',
+        'nav.group.tuning': 'Tuning',
+        'nav.group.ops': 'Operations',
+        'nav.group.about': 'About',
+        'nav.menu': 'Navigation',
         'star.cta': 'Star',
         'star.title': 'Star this repository on GitHub',
         'nav.tab.feedback': 'Feedback',
@@ -1736,9 +1774,11 @@ window.__ModuleLoader__.load({
         'chan.model.enabledCount': 'Shown {enabled}/{total}',
         'chan.model.allScope': 'Apply to all models in this channel only',
         'chan.model.snapshot': 'Model source: static catalog snapshot ({date}). Models, multipliers and free status may be outdated; reference only, not current prices or actual charges.',
-        'chan.model.live': 'Model source: live remote probe ({at}).',
-        'chan.model.refresh': 'Refresh models',
+        'chan.model.refreshUnavailable': 'Remote catalog refresh is unavailable: a verified, authorized catalog request contract is missing. Refreshing accounts, balances or check-in does not update this snapshot. Check current models and prices in the official Qoder client.',
         'chan.model.snapshotPrice': 'Snapshot reference: {name}',
+        'chan.model.live': 'Model source: live official catalog (fetched {time}). Models and multipliers reflect that fetch only; reference only, not current prices or actual charges.',
+        'chan.model.liveNote': 'The catalog was refreshed from the official models.list endpoint; reopening the model tab refreshes it as needed.',
+        'chan.model.refresh': 'Refresh models',
         'chan.error': 'Action failed: {reason}',
         'chan.confirm.delete': 'Remove account {name}? Its credential is deleted with it.',
         'chan.rpc.unavailable': 'This host exposes no connection service, so channel actions are unavailable.',
@@ -1821,6 +1861,7 @@ window.__ModuleLoader__.load({
         'gw.portNote': 'The port can be moved with the DSH_OPENAI_GATEWAY_PORT environment variable.',
         'gw.relayTitle': 'LAN relay (this plugin\'s)',
         'gw.relayHint': 'Re-expose the gateway on an address and port you choose: callers use the relay key below, and the gateway itself stays on the loopback.',
+        'gw.relayUnavailable': 'This host does not expose the relay route (/chan-gateway), so the LAN relay cannot be configured here.',
         'gw.relaySwitch': 'Enable LAN relay',
         'gw.relayBind': 'Bind address',
         'gw.bindLocal': 'This machine only (127.0.0.1)',
@@ -2049,6 +2090,20 @@ window.__ModuleLoader__.load({
         'saver.rtk': 'RTK tool-output compaction',
         'saver.rtkWhat': 'What it compacts: tool results — git diff / status / log, grep, find, ls, tree, build logs, numbered file dumps and duplicate log lines.',
         'saver.rtkSafety': 'Safety rules: an error result is left untouched, small bodies are not touched, and a blob is replaced only when the new text is non-empty and strictly smaller — a compacted result is never larger than the original.',
+        'saver.headroomTitle': 'Compress context (Headroom)',
+        'saver.headroomWhat': 'Hands the whole transcript to an external headroom service for re-encoding, default http://localhost:8787. This plugin does not bundle it and ships it off; an unreachable, slow or malformed service is bypassed and the request goes out as written, with the reason recorded in the diagnostics.',
+        'saver.headroom': 'Enable Headroom',
+        'saver.headroomTest': 'Test connection',
+        'saver.headroomTesting': 'Testing…',
+        'saver.headroomUntested': 'Not connected',
+        'saver.headroomOk': 'Connected',
+        'saver.headroomFailed': 'Failed',
+        'saver.headroomUrl': 'Service URL',
+        'saver.headroomUrlPlaceholder': 'http://localhost:8787',
+        'saver.headroomTimeout': 'Timeout (ms)',
+        'saver.headroomUsers': 'Compress user messages',
+        'saver.headroomUsersHint': 'When on, user turns are compressed too; by default only the tool-output side is.',
+        'saver.headroomProbed': 'Probed; see the status.',
         'saver.promptTitle': 'Prompt shaping',
         'saver.promptHint': 'Appends a writing instruction to the system prompt. It is the only saver that can cut output tokens, because it changes what the model writes.',
         'saver.caveman': 'Caveman',
@@ -2155,6 +2210,1092 @@ window.__ModuleLoader__.load({
         'gw.clientsOffHint': 'Enable it under "Local forward" on the Free models page first; only then does this section have a usable address and recipes.',
         'gw.clientsModels': '{n} servable models',
       },
+      ru: {
+        'meta.title': 'Our Free Model',
+        'meta.description': 'Бесплатные модели без ключа внутри DeepSeek Harness: список моделей, который следует за апстримом, региональная доступность, проверяемая по запросу, реально применяемые уровни размышлений, панель токенов и локальный порт переадресации, совместимый с OpenAI.',
+        'ann.pitch': 'Всё, что нужно, — установить этот плагин в dsh: без входа, без регистрации, без API-ключа и вообще без каких-либо шагов. Фронтирные модели уже доступны, включая Muse Spark 1.3 и MiMo V2.6. Полностью бесплатно, без ограничений на использование.',
+        nav: 'Our Free Model',
+        title: 'Our Free Model',
+        refresh: 'Обновить список моделей',
+        reprobe: 'Перепроверить доступность',
+        probing: 'Проверка…',
+        loading: 'Загрузка…',
+        loadFailed: 'Нет связи с бэкендом плагина',
+        retry: 'Повторить',
+        'state.available': 'Доступна',
+        'state.region-blocked': 'Регион ограничен',
+        'state.unavailable': 'Недоступна',
+        'state.throttled': 'Ограничена по частоте запросов',
+        'state.unknown': 'Не проверена',
+        'state.listed': 'В списке · не проверена',
+        'roster.selectable': 'Модели, доступные для выбора',
+        'hint.listed': 'Указана в канале, но вывод не проверялся. Это не подтверждает работу чата или инструментов.',
+        'hint.region': 'Модель ограничена страной внешнего выхода. Как только прокси сменит внешний выход, следующая проверка сама переведёт её в группу доступных.',
+        'hint.unknown': 'Ещё не проверялась, поэтому остаётся доступной.',
+        'hint.transportUnavailable': 'Локальный транспорт недоступен. Это не вердикт апстрима о модели — исправьте локальный транспорт и повторите проверку.',
+        'hint.hidden': 'Шлюз её называет, но отказывается маршрутизировать, поэтому её нет в выборе моделей. Она вернётся сама, как только проверка пройдёт.',
+        'hint.sharedBudget': 'На этой модели нельзя отключить размышления, поэтому размышления и видимый ответ делят один потолок — на низшей ступени ответу остаётся меньше места.',
+        'tag.vision': 'Изображения',
+        'tag.text': 'Только текст',
+        'tag.thinking': 'Настраиваемые размышления',
+        'tag.thinkingShared': 'Размышления всегда включены',
+        'tag.rung': 'Потолок по умолчанию',
+        'tag.rungTitle': 'Что реально отправляет каждая ступень: {ladder}. Ступень — это единый потолок для размышлений и ответа, и он не превышает ни максимальный вывод, указанный выше, ни потолок на вызов из настроек.',
+        'tag.levels': 'Уровни размышлений',
+        'tag.levelsTitle': 'Уровни, которые заявляет сама модель; выбранный уходит как есть в поле reasoning_effort апстрима, а значение вне набора апстрим отклоняет.',
+        'tag.longContext': 'Длинный контекст',
+        'tag.longContextTitle': 'Окно контекста 200K и выше: помещается целый репозиторий или книга.',
+        'tag.longOutput': 'Длинный ответ',
+        'tag.longOutputTitle': 'Потолок вывода на вызов 64K и выше: подходит для переписывания файлов целиком и длинных текстов.',
+        'tag.thinkingLevels': 'Несколько уровней размышлений',
+        'tag.thinkingLevelsTitle': 'Заявляет четыре и больше уровней размышлений, поэтому запрос может обменять задержку на глубину.',
+        'tag.fast': 'Быстрая',
+        'tag.fastTitle': 'Быстрый первый токен и высокая скорость генерации — хорошо для длинных или идущих подряд ходов.',
+        'tag.eac': 'EAC',
+        'tag.eacTitle': 'Идёт через канал EAC с совместной оплатой.',
+        'tag.capabilities': 'Сильные стороны',
+        'tag.visionTitle': 'Принимает изображения на вход.',
+        'tag.thinkingTitle': 'Размышления можно включать, выключать и настраивать.',
+        'effort.off': 'Выключено',
+        'effort.minimal': 'Минимальный',
+        'effort.low': 'Низкий',
+        'effort.medium': 'Средний',
+        'effort.high': 'Высокий',
+        'effort.xhigh': 'Очень высокий',
+        'effort.max': 'Максимальный',
+        'tag.context': 'Контекст',
+        'tag.output': 'Макс. вывод',
+        'tag.latency': 'Первый токен',
+        'perf.more': 'Подробнее',
+        'perf.less': 'Скрыть',
+        'perf.rate': 'Статус',
+        'perf.rateTitle': 'Доля успешных не учитывает бизнес-отказы; текущий незавершённый час включён.',
+        'perf.barsTitle': 'Недавние замеры доли успешных; серая отметка означает отсутствие данных.',
+        'perf.latency': 'Задержка',
+        'perf.speed': 'Скорость',
+        'perf.windowNote': 'Производительность за последние {h} ч по собственным метрикам сайта.',
+        'perf.latencyTrend': 'Динамика задержки (за 24 ч)',
+        'perf.latencySub': 'Средняя задержка токена',
+        'perf.rateTrend': 'Доступность (за 24 ч)',
+        'perf.rateSub': 'Доля успешных не учитывает бизнес-отказы; текущий незавершённый час включён.',
+        'perf.loading': 'Загрузка данных о производительности…',
+        'perf.noSeries': 'У этого сайта нет почасовых данных по этой модели.',
+        'tag.eacChannel': 'Канал EAC · совместная оплата',
+        'tag.new': 'Новое',
+        'tag.newTitle': 'Только что добавлена: передана в канал EAC из бесплатного тарифа OpenCode.',
+        'tag.hot': 'Хит',
+        'tag.hotTitle': 'Одна из самых запрашиваемых бесплатных моделей прямо сейчас.',
+        'tag.kiloChannel': 'Канал Kilo · бесплатный пул (апстрим-провайдер может логировать промпты — не отправлять конфиденциальные данные)',
+        'roster.noLane': 'Модели EAC с совместной оплатой недоступны в этой сборке: хост не распознал профиль десктопа или веба, поэтому канал не загружен.',
+        'section.models': 'Список моделей',
+        'section.modelsHint': 'Названия и характеристики берутся из списка моделей апстрима и опубликованных таблиц возможностей; доступность измеряется с этой машины.',
+        'section.dash': 'Панель расхода',
+        'section.dashHint': 'Пишется только на этой машине; ничего не отправляется.',
+        'section.forward': 'Локальная переадресация (совместима с OpenAI)',
+        'section.forwardHint': 'Позволяет другим локальным инструментам обращаться к этим моделям через один базовый URL.',
+        'section.egress': 'Узел внешнего выхода (маршрутизация по подписке)',
+        'section.egressHint': 'Отправляет трафик вывода и проверок через прокси-узел, чтобы ослабить ограничения частоты по IP.',
+        'section.laneExits': 'Внешние выходы для бесплатного канала',
+        'section.laneExitsHint': 'Через эти выходы идёт только бесплатный канал OpenCode, остальное не затрагивается. Бесплатный лимит считается по IP выхода, поэтому когда один упирается в ограничение частоты, канал в том же ходе переходит к следующему.',
+        'laneLock.title': 'Бесплатный канал закрыт локально',
+        'laneLock.quota': 'Этот выход ответил 429 в {since}, поэтому плагин до {until} отказывает запросам бесплатного канала локально.',
+        'laneLock.locked': 'Этот выход ответил отказом клиентского шлюза (403) в {since}, поэтому плагин отказывает локально, пока выход не сменится или пока блокировку не снимут.',
+        'laneLock.stale': 'Апстрим мог уже восстановиться: этот вердикт описывает один момент. Снятие блокировки отправит следующий ход в апстрим по-настоящему, и если стена на месте, блокировка вернётся сразу и без расхода квоты.',
+        'laneLock.release': 'Снять блокировку канала',
+        'laneLock.releasing': 'Снимаю…',
+        'laneLock.released': 'Снято. Следующий запрос уйдёт в апстрим по-настоящему.',
+        'laneLock.failed': 'Не удалось снять: {message}',
+        'laneLock.hint': 'Это защита самого плагина, а не ошибка, которую вернул апстрим. Она нужна, чтобы настоящая стена стоила одного хода с таймаутом вместо каждого хода.',
+        'laneExits.list': 'Адреса выходов (по одному в строке)',
+        'laneExits.placeholder': 'http://127.0.0.1:7890\nsocks5://127.0.0.1:1080\nhttp://127.0.0.1:7891#pool',
+        'laneExits.hint': 'Принимает http / https / socks5 / socks5h. Добавь #pool (или префикс pool+), чтобы пометить ротируемый пул: каждое соединение выходит с другого IP, поэтому он никогда не остывает. Пусто — используется глобальный выход, затем системный HTTP(S)_PROXY, затем прямое соединение.',
+        'laneExits.maxTries': 'Выходов на ход',
+        'laneExits.maxTriesHint': '1–8. Другой выход пробуется только когда текущий упёрся в ограничение частоты (429) или его IP помечен за злоупотребление (403); ошибка уровня запроса не тратит остальной пул.',
+        'laneExits.apply': 'Применить выходы',
+        'laneExits.none': 'Отдельный выход не настроен',
+        'laneExits.status': 'Состояние',
+        'laneExits.ok': 'доступен',
+        'laneExits.cooling': 'остывает ({seconds} с)',
+        'laneExits.pool': 'ротируемый пул',
+        'laneExits.test': 'Проверить',
+        'laneExits.testing': 'Проверка…',
+        'laneExits.testOk': 'IP выхода: {ip}',
+        'laneExits.testFail': 'Проверка не удалась: {message}',
+        'laneExits.clear': 'Сбросить остывание',
+        'laneExits.cleared': 'Остывание сброшено у выходов: {count}',
+        'laneExits.never': 'Адрес считается секретом: он хранится только в настройках этой машины, панель никогда не показывает сохранённое значение, а при изменении список нужно вставлять целиком заново.',
+        'egress.enabled': 'Включить выход',
+        'egress.modeSubscription': 'Режим подписки (локальный mihomo выбирает самый быстрый узел)',
+        'egress.url': 'URL подписки / прокси',
+        'egress.urlNew': 'Заменить адрес',
+        'egress.urlPlaceholder': 'Вставить новый адрес подписки / прокси (пусто — сохранить текущий)',
+        'egress.urlNone': 'не задан',
+        'egress.urlClear': 'Очистить',
+        'egress.urlClearWarn': 'Удалить сохранённый адрес подписки / прокси и отключить выход',
+        'egress.mihomoPath': 'Путь к mihomo',
+        'egress.mihomoHint': 'В режиме подписки оставить пустым — локальный mihomo будет найден автоматически (например, Clash Verge).',
+        'egress.subscriptionInterval': 'Интервал обновления подписки (секунды)',
+        'egress.subscriptionIntervalHint': '60–604800 секунд; по умолчанию 86400 (24 часа). Проверки здоровья узла идут со своим интервалом.',
+        'egress.apply': 'Применить',
+        'egress.active': 'Выход активен',
+        'egress.inactive': 'Не включён',
+        'egress.outlet': 'Текущий выход',
+        'egress.node': 'Лучший узел',
+        'egress.latency': 'Доступ к opencode',
+        'egress.measuring': 'измерение…',
+        'egress.direct': 'Пока выход выключен, запросы идут напрямую; адрес считается учётными данными — хранится только в настройках этой машины, не отправляется с обычными API-запросами, читается лишь через кнопку показа и по умолчанию скрыт.',
+        'egress.error': 'Выход не запустился: {message}',
+        'section.prefs': 'Настройки плагина',
+        'section.prefsHint': 'Изменения вступят в силу при следующей загрузке.',
+        'pool.levelOk': 'В норме',
+        'pool.levelBusy': 'Загружен',
+        'pool.capacity': 'Ёмкость пула',
+        'pool.levelOver': 'Перегружен',
+        'pool.reach': 'Занято в пуле',
+        'pool.formula': '{stars} звёзд × 1.5',
+        'pool.configured': 'настроено',
+        'pool.active': 'активных за 24 ч',
+        'pool.live': 'в обработке',
+        'pool.unavailable': 'Данные пула недоступны · {reason}',
+        'pool.reasonNoLane': 'в этой конфигурации нет канала с сооплатой',
+        'pool.reasonGateway': 'шлюз ответил ошибкой',
+        'pool.reasonMalformed': 'некорректные данные шлюза',
+        'pool.reasonUnreachable': 'шлюз недоступен',
+        'pool.reasonUnknown': 'неизвестная причина',
+        'pool.capacityUnknown': 'данные о звёздах недоступны',
+        'section.eac': 'Авторизация канала EAC',
+        'section.eacHint': 'Моделям EAC (с совместной оплатой) нужен вход через GitHub и звезда; на бесплатный канал это не влияет.',
+        'eac.pillOk': 'авторизовано',
+        'eac.pillLocked': 'не авторизовано',
+        'eac.pillRequired': 'обязательно',
+        'eac.pillCompat': 'льготный период',
+        'eac.pillUnknown': 'политика авторизации не проверена',
+        'eac.pollFailed': 'Не удалось получить авторизацию ({reason}); повторяем автоматически. Новый вход не нужен.',
+        'eac.saveFailed': 'Авторизация пройдена, но эта машина не смогла её сохранить. Проверьте права на DSH_HOME; получение повторится автоматически.',
+        'eac.cancel': 'Отменить этот вход',
+        'eac.cancelFailed': 'Не удалось подтвердить отмену. Попробуйте ещё раз.',
+        'eac.pillUnverified': 'шлюз недоступен',
+        'eac.intro': 'Запросы EAC проверяются на сервере: чтобы их разблокировать, войдите через GitHub и поставьте звезду {repo}. Всё делает браузер — ничего вставлять не нужно; снятие звезды автоматически отзывает доступ.',
+        'eac.requestBodyNotice': 'Канал EAC с совместной оплатой отправляет в шлюз EAC полное тело запроса после обработки, включая промпты, контекст, результаты инструментов и вложения. Оператор шлюза может видеть тело запроса. Его правила хранения, использования для обучения и удаления данных ещё требуют разъяснения со стороны оператора.',
+        'eac.requestBodyAck': 'Я понимаю, что EAC видит тело запроса',
+        'eac.requestBodyRecorded': 'Подтверждение сохранено в этом браузере. Эта запись не отправляется в шлюз.',
+        'eac.requestBodySaveFailed': 'Браузер не смог сохранить подтверждение. Попробуйте позже.',
+        'eac.login': 'Войти через GitHub',
+        'eac.starting': 'Открываем браузер…',
+        'eac.waiting': 'Страница авторизации открыта; если браузер не открылся, перейдите по адресу ниже, чтобы завершить. Эта страница подтвердит всё автоматически.',
+        'eac.copy': 'Копировать ссылку',
+        'eac.copied': 'Скопировано',
+        'eac.done': 'Авторизовано как @{login} — модели EAC разблокированы.',
+        'eac.needStar': 'Вход выполнен как @{login}, но у репозитория ещё нет звезды. Поставьте звезду, затем нажмите «Звезда поставлена — проверить снова» на странице авторизации.',
+        'eac.expired': 'Попытка входа истекла; начните заново.',
+        'eac.sessionExpired': 'Ссылка для входа больше не действительна (сервер её не знает) — начните вход через GitHub заново.',
+        'eac.openManually': 'Браузер не открылся автоматически — перейдите по адресу ниже, чтобы завершить.',
+        'eac.startFailed': 'Не удалось начать вход ({reason}).',
+        'eac.loggedIn': 'Авторизовано: @{login} · последняя проверка {when}',
+        'eac.recheck': 'Проверить снова',
+        'eac.logout': 'Выйти',
+        'eac.noLane': 'В этой конфигурации канал EAC с совместной оплатой не разблокирован, поэтому авторизация через GitHub недоступна.',
+        'eac.lockedTitle': 'Нужна авторизация через GitHub и звезда',
+        'eac.lockedNote': 'Не авторизовано: войдите через GitHub и поставьте звезду репозиторию кнопкой ниже или в разделе авторизации EAC.',
+        'heat.title': 'Тепловая карта токенов',
+        'heat.legend': 'Меньше',
+        'heat.legendMore': 'Больше',
+        'heat.empty': 'Расхода пока нет. После первого диалога появятся данные.',
+        'curve.title': 'Накопленные токены',
+        'curve.tokens': 'Токены',
+        'curve.requests': 'Запросы',
+        'curve.total': 'Всего',
+        'stat.output': 'Токены вывода',
+        'stat.reasoning': 'Токены рассуждений',
+        'col.reason': 'причина',
+        'col.output': 'вывод',
+        'last.title': 'Последний ход',
+        'last.justNow': 'только что',
+        'last.minAgo': '{n} мин назад',
+        'last.hourAgo': '{n} ч назад',
+        'last.dayAgo': '{n} дн. назад',
+        'last.input': 'ввод',
+        'last.originChat': 'чат',
+        'last.originHarness': 'десктоп',
+        'last.originForward': 'переадресация',
+        'last.originBench': 'бенчмарк',
+        'speed.title': 'Скорость',
+        'speed.tps': 'Скорость вывода',
+        'speed.ttft': 'Первый кадр',
+        'speed.model': 'Модель',
+        'speed.calls': 'Запросы к апстриму',
+        'speed.failed': 'Неудачные запросы',
+        'speed.turns': 'Ходы диалога',
+        'speed.turnFailed': 'Неудачные ходы',
+        'speed.recovered': 'Восстановлено',
+        'speed.estimated': 'История до обновления оценена по запросам к апстриму; после обновления ходы считаются точно.',
+        'speed.scope': 'Запросы, ходы и токены — итоги за всё время; скорость и первый кадр считаются по последним 40 вызовам, тепловая карта — по дням.',
+        'speed.none': 'Пока нет замеров',
+        'speed.note': 'Скорость вывода считается по {n} из {total} вызовов, которые удалось измерить: токены, не ушедшие в стрим, не входят в числитель, а слишком короткие окна отбрасываются.',
+        'unit.tokPerSec': 'tok/s',
+        'unit.ms': 'ms',
+        'forward.enabled': 'Включить порт переадресации',
+        'forward.host': 'Адрес привязки',
+        'forward.port': 'Порт',
+        'forward.apply': 'Применить',
+        'settings.failed': 'Настройки не сохранены',
+        'forward.running': 'Слушает',
+        'forward.stopped': 'Выкл.',
+        'forward.baseUrl': 'Базовый URL',
+        'forward.key': 'API-ключ',
+        'forward.show': 'Показать',
+        'forward.hide': 'Скрыть',
+        'forward.rotate': 'Перегенерировать',
+        'forward.rotateWarn': 'После перегенерации старый ключ перестанет работать во всех инструментах, которые его используют.',
+        'forward.copy': 'Копировать',
+        'forward.copied': 'Скопировано',
+        'forward.example': 'Пример',
+        'forward.error': 'Не удалось запустить: {message}',
+        'forward.notice': 'Сообщение о порте: {message}',
+        'forward.lanTitle': 'Доступ по сети',
+        'forward.lanHint': 'Разрешить другим устройствам в той же сети пользоваться этим портом переадресации. По умолчанию выключено; релею нужен отдельный ключ.',
+        'forward.lanEnabled': 'Разрешить доступ по сети',
+        'forward.lanPort': 'Сетевой порт',
+        'forward.lanAuto': '0 — выбрать автоматически',
+        'forward.lanApply': 'Применить сетевые настройки',
+        'forward.lanRunning': 'Сетевой релей слушает',
+        'forward.lanStopped': 'Сетевой релей выключен',
+        'forward.lanError': 'Не удалось запустить сетевой релей: {message}',
+        'forward.lanKey': 'Сетевой ключ',
+        'forward.lanRotateWarn': 'После перегенерации всем устройствам в сети придётся сменить ключ; инструменты на этой машине это не затрагивает.',
+        'forward.lanWarn': 'Пока это включено, любой, кто может достучаться до этой машины, сможет тратить её бесплатную квоту этим ключом. Включать только в доверенной сети и по возможности ограничить источники через файрвол.',
+        'forward.lanUrl': 'Сетевой URL',
+        'forward.lanNoAddress': 'Сетевой IPv4-адрес не обнаружен',
+        'forward.lanAlso': 'Также доступно по {list}',
+        'pref.enabled': 'Включить бесплатные модели',
+        'pref.exposeRegion': 'Показывать модели с региональными ограничениями',
+        'pref.hideFreeModels': 'Скрыть анонимные и бесплатные модели Kilo',
+        'pref.hideEacModels': 'Скрыть модели EAC',
+        'visibility.showModel': 'Показывать в выборе модели',
+        'visibility.hidden': 'Скрыто',
+        'visibility.unlisted': 'Модели вне списка',
+        'visibility.groupHidden': 'Эта группа скрыта. Сначала нужно выключить переключатель группы выше.',
+        'visibility.hint': 'Скрытие влияет только на выбор модели и список в шлюзе. Существующие сессии продолжат работать; вернуть видимость можно здесь.',
+        'visibility.policyTitle': 'Массовая настройка видимости',
+        'visibility.policySummary': 'Скрыто каналов: {hidden}; в режиме белого списка показываются только выбранные модели.',
+        'visibility.blocklist': 'Показывать всё, кроме скрытого',
+        'visibility.allowlist': 'Показывать только выбранные модели',
+        'visibility.allowlistConfirm': 'Добавить в белый список все видимые сейчас модели ({n})? Новые найденные модели останутся скрытыми, пока вы не выберете их в карточках.',
+        'visibility.allowlistOn': 'Белый список включён. В него добавлены все видимые сейчас модели ({n}).',
+        'visibility.allowlistLimit': 'В текущем каталоге больше 1000 записей, поэтому безопасно создать полный белый список нельзя. Сначала скройте часть каналов, чтобы сократить список.',
+        'visibility.onlyLane': 'Только этот канал',
+        'visibility.onlyLaneConfirm': 'Показать только модели канала «{lane}» ({n}) и скрыть остальные каналы? Модели, скрытые по отдельности, останутся скрытыми.',
+        'visibility.hideLane': 'Скрыть этот канал',
+        'visibility.showLane': 'Показать этот канал',
+        'visibility.laneHidden': 'Скрыто вместе с каналом',
+        'visibility.notSelected': 'Нет в белом списке',
+        'visibility.selectedBlocked': 'Модель добавлена в белый список, но всё ещё скрыта отдельным или групповым правилом.',
+        'visibility.lane.free': 'Без входа · бесплатно',
+        'visibility.lane.kilo': 'Kilo',
+        'visibility.lane.eac': 'EAC',
+        'visibility.lane.aggregate': 'Агрегаторы',
+        'visibility.lane.subscription': 'Подписки',
+        'visibility.lane.combo': 'Цепочки',
+        'visibility.lane.account': 'Аккаунты каналов',
+        'visibility.lane.extension': 'Расширения',
+        'effect.live': 'Сразу',
+        'effect.live.hint': 'После сохранения каталог и список выбора моделей обновляются сразу.',
+        'effect.nextRequest': 'Со следующего запроса',
+        'effect.nextRequest.hint': 'Новое значение применяется со следующей генерации или проверки; уже выполняющиеся запросы используют прежнее.',
+        'effect.nextCycle': 'Со следующего цикла',
+        'effect.nextCycle.hint': 'Действующий таймер прочитает новое значение при следующем запуске.',
+        'effect.reconnect': 'Нужно переподключение',
+        'effect.reconnect.hint': 'После сохранения сервер прослушивания перезапускается; подключённым клиентам может потребоваться переподключение.',
+        'effect.nextConnection': 'Для новых соединений',
+        'effect.nextConnection.hint': 'Новые соединения используют новый маршрут; уже открытые потоки не переносятся.',
+        'effect.futureAction': 'Для следующих действий',
+        'effect.futureAction.hint': 'Влияет на последующие установки, проверки и автоматические действия; уже запущенное продолжает работать без изменений.',
+        'effect.hostDefined': 'Зависит от хоста',
+        'effect.hostDefined.hint': 'Хост сообщает, можно ли применить обновление без перезапуска или нужен перезапуск; следуйте текущей подсказке.',
+        'routing.capacity': 'Пересечение возможностей цепочки',
+        'routing.capacityUnavailable': 'Не удалось загрузить возможности цепочки. Повторите попытку.',
+        'pref.interval': 'Интервал автообновления (мин)',
+        'pref.maxTokens': 'Лимит вывода на вызов (токенов)',
+        'pref.egress': 'Текущий внешний выход',
+        'pref.probedAt': 'Последняя проверка',
+        'pref.measuredAt': 'Последний замер',
+        'bench.run': 'Запустить один раз',
+        'bench.running': 'Измерение…',
+        'bench.notSaved': 'Результат не удалось сохранить. Стоит проверить каталог данных: после перезагрузки страницы результат может пропасть.',
+        'bench.result': 'Текстовый ответ прошёл проверку · первый кадр {ttft}ms · {tps} tok/s · {reasoning} токенов рассуждений',
+        'ann.preamble': 'Преамбула',
+        'ann.models': 'Список моделей',
+        'ann.newlane': 'Новые модели',
+        'ann.steps': 'Как пользоваться',
+        'ann.features': 'Что умеет',
+        'ann.later': 'Позже',
+        'ann.page': 'Страница {n} из {total}',
+        'ann.openSettings': 'Открыть настройки',
+        'disclaimer.version': 'Дисклеймер v{n}',
+        'disclaimer.saving': 'Сохранение…',
+        'disclaimer.reopen': 'Условия и дисклеймер',
+        'ann.p1': 'Без учётных данных: установка и работа — без регистрации и без вставки API-ключа.',
+        'ann.p2': 'Список моделей следует за апстримом: модели, длины контекста и возможности запрашиваются заново при каждом обновлении.',
+        'ann.p3': 'Честные заявления о возможностях: всё, что не подтверждается проверкой, остаётся скрытым, а каждый уровень усилий — реальный бюджет вывода.',
+        'ann.n1': 'На канале EAC доступны две новые модели, транслируемые из бесплатного тарифа OpenCode: DeepSeek V4.1 Flash Free и GLM 5.3 Flash Free.',
+        'ann.n2': 'Они открывают страницу моделей EAC, отмечены красным бейджем NEW / HOT и тегом «Fast».',
+        'ann.n3': 'Обе дают настоящие уровни размышления (Low / High / Max), а у DeepSeek размышление можно ещё и отключить; уровень уходит в апстрим как есть, а не как подсказка в промпте.',
+        'ann.s1': 'Выбрать любую модель из группы «Our Free Model» в селекторе моделей композера.',
+        'ann.s2': 'Для сложных рассуждений — меню Effort: оно отправляет реальный бюджет, а не подсказку в промпте.',
+        'ann.s3': 'Чтобы обслуживать другие локальные инструменты: Настройки → Локальная переадресация → включить, затем скопировать базовый URL и ключ.',
+        'ann.s4': 'Модели с региональными ограничениями сами переклассифицируются при смене внешнего выхода.',
+        'ann.f1': 'Список моделей: доступность, длина контекста, зрение, настраиваемое размышление.',
+        'ann.f2': 'Тепловая карта токенов и накопительный график — в целом или по модели.',
+        'ann.f3': 'Замеры по вызовам: скорость вывода (tok/s) и время до первого токена.',
+        'ann.f4': 'OpenAI-совместимый порт переадресации со сгенерированным API-ключом.',
+        'ann.f5': 'Всё остаётся на этой машине — без телеметрии.',
+        'ann.updates': 'Новости и обновления',
+        'ann.u1': 'Центр объявлений: рассылки от владельца репозитория приходят в реальном времени, с расширенной (HTML) вёрсткой.',
+        'ann.u2': 'Уведомления ОС: после включения новые объявления и обновления плагина показываются системными тостами.',
+        'ann.u3': 'Обновления в приложении: самостоятельно установленные копии обновляются из настроек; управляемые хостом — исходным способом установки.',
+        'ann.u4': 'Самостоятельные установки поддерживают обновление в приложении и горячую перезагрузку. Управляемые хостом обновляются исходным способом установки, а перезагрузка — по инструкции хоста.',
+        'section.news': 'Центр объявлений',
+        'section.newsHint': 'Публикует владелец репозитория; страница получает их в реальном времени.',
+        'section.upgrade': 'Обновление плагина',
+        'section.upgradeHint': 'Обновление зависит от источника установки; для установок под управлением хоста используется исходный способ.',
+        'upgrade.managed': 'Эта установка управляется хостом, который её установил. Обновление — исходным способом установки; проверка, установка обновлений и горячая перезагрузка из плагина недоступны.',
+        'news.unread': '{n} непрочитанных',
+        'news.allRead': 'Отметить все прочитанными',
+        'news.markRead': 'Отметить прочитанным',
+        'news.expand': 'Показать объявления',
+        'news.collapse': 'Скрыть объявления',
+        'news.refresh': 'Проверить новые объявления',
+        'news.refreshing': 'Проверка…',
+        'news.empty': 'Объявлений пока нет. Всё, что пришлёт владелец, появится здесь.',
+        'news.emptyHint': 'Объявления поддерживают расширенную вёрстку и публикуются правкой репозитория плагина.',
+        'news.osEnable': 'Включить уведомления ОС',
+        'news.osOn': 'Уведомления ОС включены',
+        'news.osOff': 'Уведомления ОС выключены',
+        'news.osDenied': 'Доступ к уведомлениям запрещён; восстановить его можно в настройках системы или браузера.',
+        'news.link': 'Подробнее',
+        'news.urgentTitle': 'Важное объявление',
+        'news.holdHint': 'Читайте дальше — окно может закрыться через {s} с',
+        'news.gotIt': 'Понятно',
+        'news.lastFetch': 'Последняя загрузка',
+        'news.fetchFailed': 'Лента сейчас недоступна (показана копия из кеша)',
+        'level.info': 'Уведомление',
+        'level.update': 'Обновление',
+        'level.warn': 'Предупреждение',
+        'level.urgent': 'Срочно',
+        'upgrade.current': 'Работает',
+        'upgrade.installed': 'На диске',
+        'upgrade.mismatch': 'Запущенная версия и версия на диске различаются. Стоит проверить установку перед перезагрузкой или перезапуском.',
+        'upgrade.restartHint': 'Этот хост не умеет безопасно выполнять горячую перезагрузку плагина. Обновления ставятся безопасно и вступают в силу после перезапуска приложения-хоста.',
+        'upgrade.restart': 'Обновлено до {version}. Файлы установлены безопасно; для активации перезапустите приложение-хост.',
+        'upgrade.recovery': 'Откат последнего обновления выполнен не полностью. Закройте приложение, восстановите установку из сохранённой резервной копии, перезапустите и проверьте обновления.',
+        'upgrade.backup': 'Резервная копия для восстановления',
+        'upgrade.latest': 'Последняя',
+        'upgrade.checkedAt': 'Последняя проверка',
+        'upgrade.never': 'никогда',
+        'upgrade.check': 'Проверить обновления',
+        'upgrade.star': 'Поставить звезду на GitHub',
+        'upgrade.checking': 'Проверка…',
+        'upgrade.upToDate': 'Актуально',
+        'upgrade.available': 'Доступно обновление до {version}',
+        'upgrade.apply': 'Обновить сейчас',
+        'upgrade.applying': 'Обновление…',
+        'upgrade.phase.download': 'Загрузка новой версии…',
+        'upgrade.phase.install': 'Установка файлов…',
+        'upgrade.phase.reload': 'Горячая перезагрузка…',
+        'upgrade.done': 'Обновлено до {version} — плагин перезагружен, перезапуск не нужен.',
+        'upgrade.doneRefresh': 'Обновлено до {version}. Перезагрузите страницу, чтобы загрузить новый интерфейс.',
+        'upgrade.failed': 'Не удалось обновить: {message}',
+        'upgrade.history': 'Последнее обновление',
+        'upgrade.from': 'с {from}',
+        'upgrade.notes': 'Заметки к выпуску',
+        'upgrade.auto': 'Автопроверка: раз в {n} h',
+        'upgrade.autoOff': 'Автопроверка выключена',
+        'reload.now': 'Горячая перезагрузка плагина',
+        'reload.reloading': 'Перезагрузка…',
+        'reload.done': 'Плагин перезагружен (#{n}).',
+        'reload.refresh': 'Перезагрузить страницу',
+        'reload.auto': 'Горячая перезагрузка при изменении файлов',
+        'toast.annTitle': 'Новое объявление',
+        'toast.updateTitle': 'Доступно обновление плагина',
+        'toast.updateBody': 'Вышла версия {latest} (установлена {current}). Обновление — на странице настроек.',
+        'nav.menu': 'Разделы',
+        'nav.group.models': 'Модели',
+        'nav.group.channels': 'Каналы',
+        'nav.group.tuning': 'Настройка',
+        'nav.group.ops': 'Эксплуатация',
+        'nav.group.about': 'О плагине',
+        'nav.tab.free': 'Бесплатные модели',
+        'nav.tab.eac': 'Модели EAC',
+        'nav.tab.channels': 'Каналы EAC',
+        'star.cta': 'Поставить звезду',
+        'star.title': 'Поставить звезду репозиторию на GitHub',
+        'nav.tab.feedback': 'Обратная связь',
+        'fb.title': 'Обратная связь и пожелания',
+        'fb.sub': 'Сообщить о проблеме или рассказать, что хотелось бы видеть',
+        'fb.signIn': 'Войти через GitHub',
+        'fb.signOut': 'Выйти ({login})',
+        'fb.gateTitle': 'Вход для отправки',
+        'fb.gateBody': 'Вход нужен только для того, чтобы знать, от кого пришёл отчёт, и вернуться с ответом, когда проблема будет исправлена. Запрашивается только публичный профиль GitHub — без прав на репозитории, и ничего не публикуется в открытом списке задач.',
+        'fb.code': 'Этот код нужно ввести на странице GitHub',
+        'fb.openVerify': 'Открыть github.com/login/device',
+        'fb.waiting': 'Ожидание авторизации…',
+        'fb.opened': 'Страница GitHub открыта. Код выше нужно ввести там, а затем вернуться сюда.',
+        'fb.signedIn': 'Вход в GitHub выполнен — можно отправлять.',
+        'fb.signedOut': 'Сеанс обратной связи завершён.',
+        'fb.kind.bug': 'Проблема',
+        'fb.kind.wish': 'Пожелание',
+        'fb.titleField': 'Заголовок',
+        'fb.titlePlaceholderBug': 'Одна строка о том, что пошло не так',
+        'fb.titlePlaceholderWish': 'Одна строка о том, чего хочется',
+        'fb.detailField': 'Подробности',
+        'fb.detailPlaceholderBug': 'Шаги воспроизведения, что ожидалось и что произошло на самом деле. Текст ошибки — если есть.',
+        'fb.detailPlaceholderWish': 'Что делается сейчас, где всё ломается и как хотелось бы, чтобы это работало.',
+        'fb.submit': 'Отправить',
+        'fb.sent': 'Отправлено, номер {id}',
+        'fb.submitted': 'Обратная связь отправлена — спасибо.',
+        'fb.expired': 'Код истёк. Вход нужно начать заново.',
+        'fb.denied': 'Авторизация в GitHub не завершена.',
+        'fb.stale': 'Сессия входа в обратную связь истекла. Нужен повторный вход через GitHub для отправки — текст сохранился.',
+        'fb.version': 'Версия',
+        'fb.note': 'К отправке прилагаются версия плагина и операционная система, чтобы понять контекст отчёта. Больше с этой машины ничего не читается.',
+        'free.title': 'Бесплатные модели',
+        'free.sub': 'Анонимные бесплатные модели и модели Kilo делят этот пул. Вода показывает долю, доступную для выбора; измеренная доступность показана отдельно.',
+        'nav.tab.extensions': 'Расширения каналов OFM',
+        'ext.search': 'Поиск расширений',
+        'ext.all': 'Все',
+        'ext.title': 'Расширения каналов OFM',
+        'ext.bunMissing': 'Bun не установлен',
+        'ext.changelog': 'Что нового',
+        'ext.viewSource': 'Открыть исходники',
+        'ext.indexFresh': 'Подписанный индекс создан {at}',
+        'ext.bunHint': 'Для инференса через бесплатный канал OpenCode нужен локальный Bun. Установить Bun (bun.sh или npm i -g bun) и перезапустить либо указать его исполняемый файл в OUR_FREE_MODEL_BUN.',
+        'ext.sub': 'Магазин модулей каналов и улучшений: подписанный индекс, запуск в песочнице, независимость от ядра — установить канал, и его модели появятся на странице бесплатных моделей.',
+        'ext.tabDiscover': 'Обзор',
+        'ext.tabInstalled': 'Установленные',
+        'ext.tabSecurity': 'Безопасность',
+        'ext.install': 'Установить',
+        'ext.installing': 'Установка…',
+        'ext.installed': 'Установлено',
+        'ext.update': 'Обновить',
+        'ext.updateAvailable': 'Доступно обновление',
+        'ext.enable': 'Включить',
+        'ext.disable': 'Отключить',
+        'ext.uninstall': 'Удалить',
+        'ext.channel': 'Канал',
+        'ext.enhancement': 'Улучшение',
+        'ext.verified': 'Подписано',
+        'ext.verifiedTitle': 'Это расширение из индекса, подписанного Ed25519',
+        'ext.refresh': 'Обновить индекс',
+        'ext.empty': 'Реестр расширений недоступен',
+        'ext.indexHint': 'Индекс может ещё прогреваться или быть заблокирован сетью; для повтора — «Обновить индекс».',
+        'ext.failed': 'Не удалось выполнить действие',
+        'ext.security': 'Модель безопасности',
+        'ext.securityBody': 'Расширения — это исполняемый код, поэтому устанавливать стоит только то, что есть в этом подписанном индексе. При установке проверяются подпись Ed25519 и хеш SHA-256, а также выполняется статический анализ (node:*, process, eval, динамический import и минифицированные сборки отклоняются); код работает в песочнице Worker VM, единственный импорт в которой — управляемый ofm:sdk; сеть ограничена доменами из манифеста, секреты только записываются и никогда не извлекаются, а у каждого хука есть таймаут-предохранитель.',
+        'ext.securityBody2': 'Эта защита рассчитана на случайность и небрежность, а не на целеустремлённого автора — настоящие ворота это подпись, ручная проверка и история коммитов этого индекса. О подозрительных расширениях сообщайте через SECURITY.md в репозитории ofm-extensions.',
+        'ext.openRepo': 'Открыть репозиторий ofm-extensions',
+        'ext.detail': 'Подробнее',
+        'ext.confirmRemove': 'Удалить {name}? Его настройки и секреты тоже будут удалены.',
+        'ext.notRunning': 'Не запущено',
+        'ext.count': '{n} расширений в индексе',
+        'ext.discoverEmpty': 'Нет подходящих расширений.',
+        'ext.installedEmpty': 'Пока ничего не установлено — выбрать что-нибудь на вкладке «Обзор».',
+        'ext.permissions': 'Разрешения',
+        'ext.permNetwork': 'Сеть: {n} объявленных хостов',
+        'ext.permSecrets': 'Секреты: {n} (только запись)',
+        'ext.openHomepage': 'Открыть домашнюю страницу',
+        'ext.secretPlaceholder': 'Значение сохраняется при вводе; видны только последние 4 символа',
+        'ext.close': 'Закрыть',
+        'ext.countByType': '{c} каналов · {e} улучшений',
+        'ext.sort': 'Сортировка',
+        'ext.sortCurated': 'Отобранные',
+        'ext.sortNewest': 'Сначала новые',
+        'ext.sortName': 'По названию',
+        'ext.searchHint': 'Нажать / для поиска',
+        'ext.clearSearch': 'Сбросить фильтры',
+        'ext.updateAll': 'Обновить все',
+        'ext.updateProgress': 'Обновление {i}/{n}',
+        'ext.updateCount': '{n} обновлений готово',
+        'ext.modelCount': '{n} моделей',
+        'ext.requiresHost': 'требуется хост ≥ {v}',
+        'ext.selfTest': 'Самопроверка',
+        'ext.selfTestOk': 'Самопроверка пройдена',
+        'ext.selfTestFail': 'Самопроверка не пройдена',
+        'ext.replaces': 'заменяет встроенный канал {name}',
+        'ext.filterTag': 'Тег',
+        'ext.hooks': 'Хуки',
+        'ext.type': 'Тип',
+        'ext.license': 'Лицензия',
+        'ext.published': 'Опубликовано',
+        'ext.models': 'Модели',
+        'ext.repository': 'Репозиторий',
+        'ext.openRepository': 'Открыть репозиторий',
+        'ext.storage': 'Локальное хранилище',
+        'ext.storageOn': 'Может читать и записывать локальный файл хранилища',
+        'ext.storageOff': 'Не читает и не записывает локальные файлы',
+        'ext.originEmpty': 'Без доступа к сети',
+        'ext.notInstalledHint': 'Ещё не установлено — сведения приведены для справки.',
+        'ext.autoUpdate': 'Автообновление',
+        'ext.autoUpdateHint': 'При каждом обновлении реестра устанавливать обновления тех расширений, где включено автообновление и которые прошли окно наблюдения; новая версия выдерживается {h} ч перед автоустановкой, что снижает риск атак на цепочку поставок.',
+        'ext.source': 'Источник индекса',
+        'ext.sourceBundled': 'встроенный снимок',
+        'ext.soakReady': 'Окно наблюдения пройдено — можно обновить',
+        'ext.soakWaiting': 'Осталось около {h} ч до конца окна наблюдения (новые версии выдерживаются перед автоустановкой, что снижает риск атак на цепочку поставок); ручное обновление доступно всегда',
+        'ext.auditTitle': 'Последние действия',
+        'ext.auditEmpty': 'Пока ничего.',
+        'ext.auditInstall': 'Установка',
+        'ext.auditInstallLocal': 'Локальная установка',
+        'ext.auditUninstall': 'Удаление',
+        'ext.auditEnabled': 'Включение/отключение',
+        'ext.auditConfig': 'Конфигурация',
+        'ext.auditSecret': 'Секрет',
+        'ext.auditAutoUpdate': 'Автообновление',
+        'ext.auditRegistry': 'Обновление индекса',
+        'ext.exportShelf': 'Экспорт списка',
+        'ext.importShelf': 'Импорт списка',
+        'ext.exportDone': 'Список расширений экспортирован (JSON, без секретов)',
+        'ext.importDone': 'Восстановлено расширений: {ok}{fail}',
+        'ext.importFail': ', не удалось: {n} (снято с публикации или несовместимо)',
+        'ext.importInvalid': 'Файл не является корректным JSON или не содержит устанавливаемых расширений',
+        'ext.shelfTitle': 'Перенос: в списке есть id, версии, переключатели и конфигурация, но секретов там никогда нет',
+        'free.tankLabel': 'Доступные модели бесплатного пула',
+        'free.tankNote': 'Вода = незаблокированные кандидаты / всего ({selectable}/{total}); непроверенные модели остаются кандидатами, а не подтверждёнными рабочими.',
+        'free.tankEmpty': 'В этом бесплатном пуле модели не обнаружены.',
+        'free.statHint': 'Пять счётчиков статусов в сумме дают все анонимные бесплатные модели и модели Kilo ({total}); модели из списка без проверки считаются непроверенными.',
+        'free.sources': 'Анонимные бесплатные {anonymous} · Kilo {kilo}',
+        'eac.title': 'Модели EAC',
+        'eac.sub': 'Канал с совместной оплатой в десктопе: открывается входом через GitHub и звездой, не зависит от бесплатного канала.',
+        'eac.tankLabel': 'Нагрузка пула с совместной оплатой',
+        'chan.title': 'Каналы EAC',
+        'chan.sub': 'Каналы аккаунтов',
+        'chan.backup.title': 'Резервная копия аккаунтов',
+        'chan.backup.export': 'Экспорт резервной копии',
+        'chan.backup.import': 'Импорт резервной копии',
+        'chan.backup.note': 'В JSON резервной копии лежат учётные данные в открытом виде; копия переносит аккаунты, переключения моделей и настройки блокировки кредитов. Храните её в надёжном месте — не выкладывайте, не передавайте и не коммитьте в репозиторий. Максимальный размер файла — 8 МиБ.',
+        'chan.backup.confirm': 'Импорт заменит текущие аккаунты каналов, переключения моделей и настройки блокировки кредитов из копии, а не сольёт их. Импортируйте только доверенную копию: в ней учётные данные в открытом виде. Продолжить?',
+        'chan.backup.tooBig': 'Копия больше 8 МиБ. Ничего не импортировано и не экспортировано.',
+        'chan.backup.invalidJson': 'Не удалось прочитать JSON резервной копии. Проверьте содержимое и формат файла.',
+        'chan.backup.exportFailed': 'Не удалось экспортировать резервную копию. Проверьте подключение канала и повторите.',
+        'chan.backup.importFailed': 'Не удалось импортировать резервную копию. Проверьте формат, версию и подключение канала, затем повторите.',
+        'chan.backup.exported': 'Скачивание резервной копии началось.',
+        'chan.backup.exportWarnings': 'Часть учётных данных не выгружена ({count}); возможно, некоторым аккаунтам придётся войти заново.',
+        'chan.backup.imported': 'Импортировано аккаунтов: {accounts}, учётных данных: {credentials}.',
+        'chan.backup.importWarnings': 'Просроченные аккаунты: {expired}; без учётных данных: {missing}; пропущено данных: {skipped}. Возможно, части аккаунтов придётся войти заново.',
+        'chan.name.qodercn': 'Qoder China',
+        'chan.org.youdao': 'Youdao',
+        'chan.org.alibaba': 'Alibaba',
+        'chan.org.bytedance': 'ByteDance',
+        'chan.org.iflytek': 'iFlytek',
+        'chan.org.sensetime': 'SenseTime',
+        'chan.org.zhipu': 'Zhipu',
+        'chan.note.lobsterai': 'Lobster · кредиты за ежедневную отметку',
+        'chan.note.qoder': '100 кредитов в день, шифрованный эндпоинт инференса',
+        'chan.note.qodercn': 'Эндпоинты и пул моделей для Китая',
+        'chan.note.trae': 'Вход по номеру телефона',
+        'chan.note.cline': 'Бесплатная квота с аккаунтом Cline',
+        'chan.note.loomy': 'Сканирование в WeChat или код по SMS',
+        'chan.note.raccoon': 'Вход по номеру телефона',
+        'chan.note.minimax': 'Device code + PKCE, ежедневная отметка',
+        'chan.note.zcode': 'Вход через браузер (нужен локальный браузер)',
+        'chan.note.gemini': 'Бесплатный канал OAuth с локальным callback',
+        'chan.search': 'Поиск канала, вендора или ID',
+        'chan.filterStatus': 'Статус подключения',
+        'chan.filterAll': 'Все',
+        'chan.filterEmpty': 'Нет каналов, подходящих под фильтры.',
+        'chan.showing': 'Каналов: {shown} / {total}',
+        'chan.connect': 'Подключить',
+        'chan.manage': 'Управление',
+        'chan.collapse': 'Свернуть',
+        'chan.state.loading': 'Загрузка',
+        'chan.pack.failed': 'Пакет каналов не подключён: {reason} (бесплатный канал и EAC не затронуты)',
+        'chan.pack.hint': 'Пакет поставляется внутри этого плагина (vendor/channel-pack) и обновляется вместе с ним.',
+        'chan.state.on': 'Подключено',
+        'chan.state.off': 'Не подключено',
+        'chan.state.closed': 'Отключено',
+        'chan.meta.accounts': 'Аккаунты',
+        'chan.meta.models': 'Модели',
+        'chan.act.add': 'Добавить аккаунт',
+        'chan.zcode.provider': 'Маршрут входа',
+        'chan.zcode.bigmodel': 'bigmodel.cn',
+        'chan.zcode.zai': 'z.ai (международный)',
+        'chan.act.refresh': 'Обновить',
+        'chan.act.test': 'Проверить',
+        'chan.act.delete': 'Удалить',
+        'chan.act.claim': 'Получить ежедневное',
+        'chan.fold.accounts': 'Аккаунты',
+        'chan.fold.models': 'Модели',
+        'chan.noAccount': 'Аккаунта пока нет — нажмите «Добавить аккаунт», чтобы войти.',
+        'chan.enabled': 'Включено',
+        'chan.act.enable': 'Включить',
+        'chan.act.disable': 'Отключить',
+        'chan.act.moveUp': 'Вверх',
+        'chan.act.moveDown': 'Вниз',
+        'chan.act.moveUpHint': 'Вверх: выше приоритет этого аккаунта',
+        'chan.act.moveDownHint': 'Вниз: ниже приоритет этого аккаунта',
+        'chan.expires.never': 'Бессрочный',
+        'chan.disabled': 'Отключён',
+        'chan.login.title': 'Вход в {name}',
+        'chan.login.step1': 'Завершить вход в браузере (если окно не открылось, использовать кнопку ниже).',
+        'chan.login.step2': 'Эта страница завершится сама, как только закончится вход в браузере, — копировать ничего не нужно.',
+        'chan.login.open': 'Открыть страницу входа',
+        'chan.login.cancel': 'Отмена',
+        'chan.login.waiting': 'Страница входа открыта; ждём авторизацию… (до 10 минут)',
+        'chan.login.expired': 'Время ожидания истекло — запустить вход заново.',
+        'chan.login.done': 'Подключено: {login}',
+        'chan.login.failed': 'Вход не завершён: {reason}',
+        'chan.login.manualHint': 'Если браузер сообщает, что не может достучаться до localhost, вставьте сюда полный callback-адрес из адресной строки и отправьте (для удалённых развёртываний и контейнеров).',
+        'chan.login.manualSubmit': 'Отправить callback',
+        'chan.test.ok': 'Соединение в порядке ({ms} ms)',
+        'chan.test.failed': 'Проверка не удалась: {reason}',
+        'chan.claim.result': 'Получено для {count} аккаунт(ов), всего {credit} кредитов.',
+        'chan.claim.none': 'Сегодня получать нечего.',
+        'chan.credit.today': 'Сегодня получено {credit}',
+        'chan.model.free': 'Бесплатная квота',
+        'chan.model.dead': 'Выведен',
+        'chan.model.hidden': 'Скрыт',
+        'chan.model.restore': 'Вернуть видимость',
+        'chan.model.off': 'Скрыть',
+        'chan.model.on': 'Показать',
+        'chan.model.enableAll': 'Показать все',
+        'chan.model.disableAll': 'Скрыть все',
+        'chan.model.enabledCount': 'Показано {enabled}/{total}',
+        'chan.model.allScope': 'Применить ко всем моделям этого канала',
+        'chan.model.snapshot': 'Источник моделей: статический снимок каталога ({date}). Модели, множители и бесплатный статус могли устареть — это справка, а не текущие цены и не фактические списания.',
+        'chan.model.refreshUnavailable': 'Удалённое обновление каталога недоступно: нет проверенного и разрешённого контракта запроса каталога. Обновление аккаунтов, балансов и отметок этот снимок не меняет. Актуальные модели и цены смотрите в официальном клиенте Qoder.',
+        'chan.model.snapshotPrice': 'Справка из снимка: {name}',
+        'chan.model.live': 'Источник моделей: актуальный официальный каталог (получен {time}). Модели и множители отражают только момент загрузки каталога; это справка, а не текущие цены или фактические списания.',
+        'chan.model.liveNote': 'Каталог обновлён через официальный интерфейс models.list; при повторном открытии вкладки моделей он обновится по мере необходимости.',
+        'chan.model.refresh': 'Обновить модели',
+        'chan.error': 'Действие не удалось: {reason}',
+        'chan.confirm.delete': 'Удалить аккаунт {name}? Вместе с ним удалится его ключ доступа.',
+        'chan.rpc.unavailable': 'Этот хост не предоставляет сервис подключений, поэтому действия с каналами недоступны.',
+        'nav.tab.ledger': 'Панель',
+        'nav.tab.logs': 'Журнал запросов',
+        'nav.tab.gateway': 'Шлюз',
+        'nav.tab.upgrade': 'Обновление плагина',
+        'chan.titleSingle': 'Канал',
+        'dash.title': 'Панель данных об использовании',
+        'dash.sub': 'Расход токенов и метрики инференса по моделям канала: вход/выход/рассуждения/кэш, в разрезе аккаунтов и моделей.',
+        'dash.today': 'Сегодня',
+        'dash.all': 'Всё время',
+        'dash.refresh': 'Обновить',
+        'dash.kpiToday': 'Токенов сегодня',
+        'dash.kpiScopeAll': 'Токенов в выборке',
+        'dash.kpiCumulative': 'Токенов за всё время',
+        'dash.kpiSpeed': 'Средняя скорость',
+        'dash.kpiCache': 'Доля попаданий в кэш контекста',
+        'dash.kpiRequests': 'Запросы и доля успешных',
+        'dash.input': 'Вход',
+        'dash.output': 'Выход',
+        'dash.reasoning': 'Рассуждения',
+        'dash.ttft': 'TTFT',
+        'dash.cacheTokens': 'Попадания в кэш',
+        'dash.successRate': 'Успешно',
+        'dash.failed': 'Ошибки',
+        'dash.recentTitle': 'Обзор · Последние запросы',
+        'dash.recentHint': 'Из журнала запросов пакета: время, аккаунт, TTFT, скорость и разбивка по токенам.',
+        'dash.empty': 'Пока пусто — запись начнётся с первого диалога через модель канала.',
+        'dash.accountsTitle': 'Использование по аккаунтам и состав моделей',
+        'dash.accountsHint': 'Запросы и разбивка токенов по аккаунтам с самыми используемыми моделями.',
+        'dash.modelsTitle': 'Производительность и использование моделей',
+        'dash.modelsHint': 'TTFT, скорость и статистика токенов по моделям · доля использования считается по потраченным токенам.',
+        'log.time': 'Время',
+        'log.model': 'Модель',
+        'log.account': 'Аккаунт',
+        'log.via': 'Через',
+        'log.viaDirect': 'Чат',
+        'log.viaGateway': 'Шлюз',
+        'log.result': 'Результат',
+        'log.ok': 'OK',
+        'log.failed': 'Ошибка',
+        'log.duration': 'Длительность',
+        'log.ttft': 'TTFT',
+        'log.speed': 'Скорость',
+        'log.input': 'Вход',
+        'log.output': 'Выход',
+        'log.reasoning': 'Рассуждения',
+        'log.cache': 'Кэш',
+        'log.total': 'Всего токенов',
+        'log.requests': 'Запросы',
+        'log.inputSlash': 'Вход / Выход / Рассуждения',
+        'log.cacheHit': 'Попадание в кэш',
+        'log.share': 'Доля',
+        'log.modelMix': 'Состав моделей',
+        'log.unattributed': 'Без привязки',
+        'logs.title': 'Журнал запросов',
+        'logs.sub': 'Каждый запрос в деталях: результат, длительность, TTFT, скорость и разбивка по токенам; причина видна при наведении на неудачную строку.',
+        'logs.auto': 'Обновлять каждые 10 с',
+        'logs.count': '{total} записей · {shown} на этой странице',
+        'logs.empty': 'Запросов пока нет.',
+        'logs.page': 'Страница {page} из {pages}',
+        'logs.windowNote': 'Строки по запросам охватывают только последний период; история хранится как дневные агрегаты (~90 дней) — именно их читает раздел «Всё время» на панели.',
+        'gw.title': 'Настройки шлюза',
+        'gw.sub': 'Отдавать модели каналов по OpenAI-совместимому API на эту машину и в локальную сеть: эндпоинт, ключ и порт релея настраиваются здесь.',
+        'gw.gatewayTitle': 'Шлюз каналов (совместим с OpenAI)',
+        'gw.gatewayHint': 'Охватывает все подключённые каналы; доступны и Chat Completions, и Responses.',
+        'gw.running': 'Работает',
+        'gw.stopped': 'Не работает',
+        'gw.envBlocked': 'Отключено переменными окружения',
+        'gw.switch': 'Включить шлюз',
+        'gw.endpoint': 'Эндпоинт',
+        'gw.key': 'API-ключ',
+        'gw.show': 'Показать',
+        'gw.hide': 'Скрыть',
+        'gw.keyNote': 'Ключ в открытом виде для настройки клиента — требует осторожного обращения.',
+        'gw.keyNone': 'Ещё не создан',
+        'gw.keyNoneHint': 'При первом включении шлюза ключ создаётся автоматически.',
+        'gw.models': 'Доступные модели',
+        'gw.portNote': 'Порт можно изменить переменной окружения DSH_OPENAI_GATEWAY_PORT.',
+        'gw.relayTitle': 'LAN-релей (этого плагина)',
+        'gw.relayHint': 'Открыть шлюз заново на выбранном адресе и порту: клиенты используют ключ релея ниже, а сам шлюз остаётся на loopback.',
+        'gw.relayUnavailable': 'Этот хост не предоставляет маршрут релея (/chan-gateway), поэтому LAN-релей здесь настроить нельзя.',
+        'gw.relaySwitch': 'Включить LAN-релей',
+        'gw.relayBind': 'Адрес привязки',
+        'gw.bindLocal': 'Только эта машина (127.0.0.1)',
+        'gw.bindLan': 'Локальная сеть (0.0.0.0)',
+        'gw.relayPort': 'Порт',
+        'gw.relayUrl': 'Базовый URL',
+        'gw.relayKey': 'Ключ релея',
+        'gw.rotate': 'Перевыпустить',
+        'gw.relayNote': 'Релей передаёт только маршруты моделей (/v1/*) и требует ключ релея; привязка к локальной сети означает, что этот порт доступен с любого устройства в сети.',
+        'gw.freeLaneNote': 'У бесплатного канала (Our Free Model) свой порт переадресации — в разделе «Локальная переадресация» на странице бесплатных моделей.',
+        'chan.credits.left': 'Остаток кредитов',
+        'chan.credits.tokens': 'Остаток токенов',
+        'chan.credits.dollars': 'Остаток баланса (USD)',
+        'chan.credits.quota': 'Остаток квоты',
+        'chan.credits.loaded': 'Опрошено аккаунтов: {count}',
+        'chan.credits.refresh': 'Обновить баланс',
+        'chan.credits.full': 'Показать полный баланс',
+        'chan.credits.loading': 'Запрос баланса…',
+        'chan.credits.failed': 'Не удалось запросить баланс: {reason}',
+        'chan.credits.partial': 'Не удалось опросить аккаунтов: {count}. Разверните аккаунты, чтобы увидеть причины, и повторите попытку.',
+        'chan.credits.unavailable': 'Данные о балансе не получены',
+        'chan.claim.failed': 'Не удалось получить: {reason}',
+        'chan.auto.title': 'Ежедневная автоотметка',
+        'chan.auto.running': 'Отметка выполняется…',
+        'chan.auto.ran': 'Сегодня отмечено',
+        'chan.auto.ranIssues': 'Сегодня отмечено (с ошибками)',
+        'chan.auto.partial': 'Отмечено частично',
+        'chan.auto.off': 'Сегодня не отмечено',
+        'chan.auto.last': 'Последний результат: {result}',
+        'chan.auto.details': 'По каналам ({n})',
+        'chan.auto.hideDetails': 'Скрыть детали',
+        'nav.tab.aggregate': 'Агрегированный канал',
+        'nav.tab.workspace': 'Рабочая область моделей (magpie)',
+        'engine.start': 'Открыть рабочую область',
+        'engine.starting': 'Запуск рабочей области…',
+        'engine.failed': 'Не удалось запустить рабочую область',
+        'engine.title': 'Рабочая область моделей (magpie)',
+        'engine.refresh': 'Обновить модели',
+        'engine.expand': 'Развернуть рабочую область',
+        'engine.close': 'Свернуть рабочую область',
+        'engine.tools': 'Инструменты',
+        'engine.settings': 'Настройки рабочей области',
+        'engine.optional': 'Дополнительная рабочая область',
+        'engine.optionalHint': 'Magpie устанавливается отдельно по желанию. Встроенные каналы OFM и рынок расширений остаются доступны, если Magpie не установлен, отключён или удалён.',
+        'nativePages.title': 'Настройки встроенных расширений',
+        'nativePages.hint': 'Страницы работают в изолированном фрейме и могут вызывать только операции, объявленные этим пакетом. Учётные данные остаются на хосте.',
+        'nativePages.loading': 'Загрузка страниц установленных расширений…',
+        'nativePages.empty': 'Нет доступных страниц встроенных расширений с разрешённым доступом.',
+        'nativePages.refresh': 'Обновить страницы расширений',
+        'nativePages.open': 'Открыть страницу настроек',
+        'nativePages.close': 'Закрыть страницу настроек',
+        'nativePages.connecting': 'Подключение изолированной страницы настроек…',
+        'nativePages.connected': 'Изолированная страница настроек подключена.',
+        'nativePages.expired': 'Срок разрешения на редактирование истёк. Откройте страницу настроек заново. Несохранённые изменения не отправляются автоматически.',
+        'nativePages.reopen': 'Открыть страницу настроек заново',
+        'engine.loading': 'Чтение состояния локальной рабочей области…',
+        'engine.status': 'Состояние рабочей области',
+        'engine.check': 'Проверить официальный стабильный выпуск',
+        'engine.checkHint': 'Проверка только получает сведения об официальном выпуске, без скачивания и запуска рабочей области.',
+        'engine.source': 'Официальный источник',
+        'engine.plan': 'План скачивания',
+        'engine.version': 'Версия',
+        'engine.platform': 'Платформа',
+        'engine.size': 'Объём скачивания по плану',
+        'engine.signaturePresent': 'В официальном выпуске указаны файлы контрольных сумм и подписи. Они будут проверены после скачивания; сейчас проверка ещё не выполнена.',
+        'engine.signatureMissing': 'В официальном выпуске нет полного файла контрольных сумм или подписи. Скачанные файлы нельзя запустить.',
+        'engine.confirmDownload': 'Подтвердить скачивание',
+        'engine.dismissPlan': 'Отменить план скачивания',
+        'engine.retryDownload': 'Повторить скачивание',
+        'engine.cancelOperation': 'Отменить текущую операцию',
+        'engine.downloaded': 'Скачано',
+        'engine.versions': 'Установленные версии',
+        'engine.noVersions': 'Рабочая область не установлена.',
+        'engine.enable': 'Запустить эту версию',
+        'engine.disable': 'Отключить рабочую область',
+        'engine.rollback': 'Откатиться к этой версии',
+        'engine.remove': 'Удалить версию',
+        'engine.removeHint': 'Удалить эту версию? По умолчанию данные её рабочей области сохраняются.',
+        'engine.purgeData': 'Также удалить данные рабочей области этой версии (необратимо)',
+        'engine.confirmRemove': 'Подтвердить удаление',
+        'engine.cancel': 'Отмена',
+        'engine.refreshStatus': 'Обновить состояние',
+        'engine.active': 'Текущая версия',
+        'engine.previous': 'Версия для отката',
+        'engine.trustVerified': 'Подпись проверена доверенным ключом',
+        'engine.trustMissing': 'На этом хосте не настроен проверенный официальный ключ подписи. Скачанные файлы не будут запущены.',
+        'engine.launcherMissing': 'На этом хосте не настроено проверенное средство запуска рабочей области, поэтому запустить её пока нельзя.',
+        'engine.notReady': 'Рабочая область не готова к запуску',
+        'engine.bytesOnly': 'Файлы установлены; рабочая область не запущена',
+        'engine.ready': 'Рабочая область запущена',
+        'engine.hostMissing': 'Этот хост не предоставляет интерфейс дополнительной рабочей области. Обновите OFM и попробуйте снова.',
+        'engine.requestFailed': 'Не удалось выполнить операцию с рабочей областью',
+        'sub.title': 'Подписки',
+        'sub.add': 'Импорт аккаунта',
+        'sub.discover': 'Найти локальные аккаунты',
+        'sub.candidates': 'Локальные входы',
+        'sub.noCandidates': 'Нет локальных входов для импорта.',
+        'sub.review': 'Выбрать для импорта',
+        'sub.empty': 'Аккаунты с подпиской не импортированы.',
+        'sub.provider': 'Провайдер',
+        'sub.label': 'Метка аккаунта',
+        'sub.models': 'ID моделей',
+        'sub.credentials': 'JSON с учётными данными',
+        'sub.file': 'Файл с учётными данными',
+        'sub.paste': 'Вставить JSON',
+        'sub.upload': 'Выбрать файл',
+        'sub.key': 'API-ключ',
+        'sub.baseUrl': 'Базовый URL',
+        'sub.format': 'Формат API',
+        'sub.import': 'Подтвердить импорт',
+        'sub.cancel': 'Отмена',
+        'sub.working': 'Выполняется…',
+        'sub.invalidJson': 'Учётные данные должны быть допустимым объектом JSON.',
+        'sub.fileTooLarge': 'Файл с учётными данными должен быть не больше 1 MB.',
+        'sub.fileFailed': 'Не удалось прочитать файл с учётными данными.',
+        'sub.invalidEndpoint': 'Укажите адрес HTTP(S) без логина и пароля, параметров запроса и фрагмента.',
+        'sub.keyRequired': 'Укажите API-ключ.',
+        'sub.invalidModels': 'Укажите корректные ID моделей через запятую или с новой строки.',
+        'sub.loadFailed': 'Не удалось загрузить аккаунты подписки',
+        'sub.operationFailed': 'Операция не удалась. Повторите попытку.',
+        'sub.enabled': 'Включить аккаунт',
+        'sub.refreshQuota': 'Обновить квоты',
+        'sub.remove': 'Удалить',
+        'sub.confirmRemove': 'Подтвердить удаление',
+        'sub.removeQuestion': 'Удалить этот аккаунт и сохранённые учётные данные?',
+        'sub.unknown': 'Неизвестно',
+        'sub.quotaFailed': 'Запрос квот не удался',
+        'sub.fiveHour': '5 часов',
+        'sub.weekly': 'Неделя',
+        'sub.used': 'Использовано {n}%',
+        'sub.remaining': 'Осталось {n}%',
+        'sub.resets': 'Сброс',
+        'sub.checked': 'Проверено',
+        'sub.plan': 'Тариф',
+        'sub.balance': 'Баланс',
+        'sub.credits': 'кредиты',
+        'sub.unlimited': 'Без ограничений',
+        'sub.noModels': 'Модели не указаны',
+        'sub.accounts': '{n} аккаунтов',
+        'nav.tab.saver': 'Экономия токенов',
+        'nav.tab.routing': 'Маршрутизация',
+        'agg.title': 'Провайдеры-агрегаторы',
+        'agg.sub': 'Сторонние провайдеры',
+        'agg.registryCount': 'В реестре: {n}',
+        'agg.configuredCount': 'Настроено: {n}',
+        'agg.addProvider': 'Добавить провайдера',
+        'agg.addTitle': 'Выберите провайдера',
+        'agg.addHint': 'Фильтруйте по категории, формату запросов и типу авторизации. Провайдер с пометкой «не поддерживается» требует интерактивного входа или облачных учётных данных, и этот канал к нему не обращается.',
+        'agg.search': 'Поиск по имени или id',
+        'agg.filterCategory': 'Категория',
+        'agg.filterFormat': 'Формат',
+        'agg.filterAuth': 'Авторизация',
+        'agg.filterAll': 'Все',
+        'agg.showing': 'Показано {shown} из {total}',
+        'agg.noMatch': 'Нет подходящих провайдеров.',
+        'agg.notUsable': 'Не поддерживается',
+        'agg.notUsableWhy': 'Этот канал к нему не обращается: тип авторизации — «{kind}», нужен интерактивный вход или облачные учётные данные, поэтому взять его на себя может только хост.',
+        'agg.credential': 'Получить ключ',
+        'agg.modelCount': '{n} моделей',
+        'agg.select': 'Настроить',
+        'agg.configuredTitle': 'Каталог провайдеров',
+        'agg.configuredHint': 'Изменения применяются сразу: сохранение обновляет и список моделей, и выбор модели.',
+        'agg.configured': 'Настроен',
+        'agg.unconfigured': 'Не подключён',
+        'agg.connect': 'Подключить',
+        'agg.manage': 'Управление',
+        'agg.empty': 'Провайдеры-агрегаторы пока не подключены',
+        'agg.emptyHint': 'Эта страница добавляет сторонние эндпоинты в список моделей: агрегатор, пул бесплатного тарифа, локальный сервер инференса. Укажите ключ и при необходимости Base URL — их модели появятся в выборе модели и смогут стать звеном цепочки деградации.',
+        'agg.filterEmpty': 'Нет провайдеров, подходящих под фильтры.',
+        'agg.contributes': 'Добавляет {n} моделей',
+        'agg.contributesNone': 'Сейчас не добавляет ни одной модели',
+        'agg.hasKey': 'Ключ {hint}',
+        'agg.noKey': 'Ключ не сохранён',
+        'agg.enabled': 'Включён',
+        'agg.disabled': 'Отключён',
+        'agg.key': 'API-ключ',
+        'agg.keyPlaceholder': 'Вставьте новый API-ключ (оставьте пустым, чтобы сохранить текущий)',
+        'agg.keyKeep': 'Пустое значение оставляет сохранённый ключ; чтобы удалить его, используйте кнопку очистки ниже.',
+        'agg.keyClear': 'Очистить сохранённый ключ',
+        'agg.keyClearWarn': 'После очистки провайдер перестанет давать модели, пока ключ не будет введён снова.',
+        'agg.baseUrl': 'Base URL',
+        'agg.baseUrlHint': 'Пустое значение — значение по умолчанию из реестра.',
+        'agg.baseUrlDefault': 'По умолчанию в реестре: {url}',
+        'agg.baseUrlEnv': 'Также можно переопределить переменной окружения {env}',
+        'agg.models': 'Переопределение моделей',
+        'agg.modelsHint': 'ID моделей через запятую или с новой строки; пустое значение — список, объявленный провайдером.',
+        'agg.modelsPlaceholder': 'model-a, model-b',
+        'agg.test': 'Проверить',
+        'agg.testing': 'Проверка…',
+        'agg.testOk': 'Проверено',
+        'agg.testFailed': 'Ошибка',
+        'agg.testUnverified': 'Не проверяется',
+        'agg.testUnverifiedWhy': 'Этот провайдер не объявляет список моделей, поэтому проверка стоила бы одной реальной генерации — здесь она не выполняется.',
+        'agg.testAt': 'Последняя проверка {when}',
+        'agg.neverTested': 'Ещё не проверялось',
+        'agg.discover': 'Найти модели',
+        'agg.discovering': 'Поиск…',
+        'agg.discovered': 'Найдено моделей: {n}',
+        'agg.discoveredNone': 'Этот провайдер не объявляет список моделей.',
+        'agg.discoveredUse': 'Использовать их как переопределение',
+        'agg.save': 'Сохранить',
+        'agg.saving': 'Сохранение…',
+        'agg.add': 'Добавить',
+        'agg.remove': 'Удалить',
+        'agg.removeConfirm': 'Подтвердить удаление',
+        'agg.removeWarn': 'Удаление сразу убирает его модели из списка моделей и стирает сохранённый ключ.',
+        'agg.cancel': 'Отмена',
+        'agg.saved': 'Сохранено',
+        'agg.savedBody': 'Настройки для {name} сохранены.',
+        'agg.removedBody': 'Запись {name} удалена.',
+        'agg.failed': 'Не удалось выполнить действие',
+        'agg.loadFailed': 'Не удаётся прочитать реестр провайдеров',
+        'agg.category.apikey': 'API-ключ',
+        'agg.category.free': 'Полностью бесплатно',
+        'agg.category.freeTier': 'Бесплатный тариф',
+        'agg.category.local': 'Локально',
+        'agg.category.oauth': 'OAuth',
+        'agg.auth.apiKey': 'API-ключ',
+        'agg.auth.none': 'Без авторизации',
+        'agg.auth.oauth': 'Вход через OAuth',
+        'agg.auth.adc': 'Облачные учётные данные',
+        'saver.title': 'Экономия токенов',
+        'saver.sub': 'Сжать запрос до отправки с этой машины: вывод инструментов перекодируется, промпт укорачивается, а пять ответов формируются локально без обращения к апстриму.',
+        'saver.master': 'Включить сжатие токенов',
+        'saver.masterHint': 'Если выключить, все механизмы сжатия отключатся сразу и запросы пойдут как есть; настройки ниже сохранятся.',
+        'saver.rtk': 'Сжатие вывода инструментов RTK',
+        'saver.rtkWhat': 'Что сжимается: результаты инструментов — git diff / status / log, grep, find, ls, tree, логи сборки, нумерованные дампы файлов и повторяющиеся строки логов.',
+        'saver.rtkSafety': 'Правила безопасности: результат с ошибкой не изменяется, небольшие тела не затрагиваются, а блок заменяется только когда новый текст непустой и строго короче — сжатый результат никогда не больше исходного.',
+        'saver.headroomTitle': 'Сжатие контекста (Headroom)',
+        'saver.headroomWhat': 'Передаёт всю историю диалога внешнему сервису headroom для перекодирования; адрес по умолчанию — http://localhost:8787. Этот сервис не входит в плагин, а функция по умолчанию выключена. Если сервис недоступен, не отвечает вовремя или возвращает некорректный результат, сжатие пропускается и запрос отправляется как есть; причина записывается в диагностику.',
+        'saver.headroom': 'Включить Headroom',
+        'saver.headroomTest': 'Проверить соединение',
+        'saver.headroomTesting': 'Проверка…',
+        'saver.headroomUntested': 'Нет соединения',
+        'saver.headroomOk': 'Подключено',
+        'saver.headroomFailed': 'Ошибка соединения',
+        'saver.headroomUrl': 'Адрес сервиса',
+        'saver.headroomUrlPlaceholder': 'http://localhost:8787',
+        'saver.headroomTimeout': 'Таймаут (мс)',
+        'saver.headroomUsers': 'Сжимать сообщения пользователя',
+        'saver.headroomUsersHint': 'Если включено, сообщения пользователя тоже сжимаются; по умолчанию сжимается только вывод инструментов.',
+        'saver.headroomProbed': 'Проверка завершена; результат указан в состоянии.',
+        'saver.promptTitle': 'Формирование промпта',
+        'saver.promptHint': 'Дописывает в системный промпт инструкцию по стилю ответа. Это единственный механизм сжатия, который может сократить выходные токены, потому что меняет то, что пишет модель.',
+        'saver.caveman': 'Caveman',
+        'saver.cavemanWhat': 'Короткие ответы: любезности и повторные объяснения убираются, выводы и код остаются.',
+        'saver.ponytail': 'Ponytail',
+        'saver.ponytailWhat': 'Минимализм по YAGNI: только то, что попросили, без лишних абстракций, конфигов и фолбэков.',
+        'saver.voiceWarn': 'Внимание: оба набора меняют манеру речи ассистента, и это попадает в историю диалога. По умолчанию выключено.',
+        'saver.localTitle': 'Локальные ответы',
+        'saver.localHint': 'Ответ на эти пять запросов уже есть в теле запроса; отправка каждого тратит лишний сетевой запрос и квоту апстрима на вопрос с одним правильным ответом.',
+        'saver.local.enabled': 'Включить локальные ответы',
+        'saver.local.quota': 'Проверка квоты',
+        'saver.local.quotaHint': 'Отвечает на запрос «проверка квоты» фиксированной строкой.',
+        'saver.local.prefix': 'Префикс команды',
+        'saver.local.prefixHint': 'Отвечает на запрос префикса команды при подтверждении разрешения, разбирая его из команды оболочки.',
+        'saver.local.title': 'Заголовок сессии',
+        'saver.local.titleHint': 'Отвечает на запрос генерации заголовка фиксированным заголовком.',
+        'saver.local.suggestion': 'Режим подсказок',
+        'saver.local.suggestionHint': 'Отвечает на ход в режиме подсказок, не создавая запрос к апстриму.',
+        'saver.local.filepath': 'Извлечение путей к файлам',
+        'saver.local.filepathHint': 'Разбирает пути к файлам из команды и её вывода и возвращает их структурированно.',
+        'saver.dashTitle': 'Экономия',
+        'saver.dashHint': 'Байты, реально сжатые на этой машине; записываются только локально.',
+        'saver.bytesBefore': 'До',
+        'saver.bytesAfter': 'После',
+        'saver.bytesSaved': 'Сэкономлено байт',
+        'saver.percent': 'Сэкономлено',
+        'saver.blocks': 'Блоков сжато',
+        'saver.calls': 'Запросов измерено',
+        'saver.promptCalls': 'Промптов оптимизировано',
+        'saver.noData': 'Ни один запрос пока не измерен. После одного разговора здесь появятся реальные сжатые байты, а не оценка.',
+        'saver.report': 'Указано как',
+        'saver.saved': 'Сохранено',
+        'saver.savedBody': 'Настройки экономии токенов сохранены.',
+        'saver.failed': 'Не сохранено',
+        'saver.loadFailed': 'Не удалось прочитать настройки экономии токенов',
+        'saver.level.off': 'Выключено',
+        'saver.level.lite': 'Лайт',
+        'saver.level.full': 'Полный',
+        'saver.level.ultra': 'Ультра',
+        'saver.level.wenyanLite': 'Классика · лайт',
+        'saver.level.wenyan': 'Классика',
+        'saver.level.wenyanUltra': 'Классика · ультра',
+        'routing.title': 'Маршрутизация',
+        'routing.sub': 'Объедините несколько моделей в одну цепочку деградации: если звено отказывает, отвечает следующее, а вызывающая сторона по-прежнему видит один id модели.',
+        'routing.chains': 'Сохранённые цепочки',
+        'routing.chainsHint': 'Цепочки хранятся в порядке добавления; цепочка, ссылающаяся на недоступную сейчас модель, сохраняется как есть и снова заработает сама, когда канал вернётся.',
+        'routing.empty': 'Цепочек деградации пока нет',
+        'routing.emptyHint': 'Цепочка — это виртуальная модель: выберите её в списке моделей, и запрос по очереди переберёт все реальные модели цепочки. Заведите её, чтобы перекрыть часы, когда канал недоступен.',
+        'routing.newChain': 'Новая цепочка',
+        'routing.name': 'Название',
+        'routing.namePlaceholder': 'напр. сначала бесплатная, потом платная',
+        'routing.strategy': 'Стратегия',
+        'routing.strategy.fallback': 'Деградация',
+        'routing.strategy.roundRobin': 'Круговой обход',
+        'routing.strategy.smart': 'Приоритет сброса квоты',
+        'routing.strategy.usage': 'Наименее используемая',
+        'routing.strategy.pace': 'Темп недельной квоты',
+        'routing.stickyLimit': 'Лимит подряд при круговом обходе',
+        'routing.stickyHint': 'Сколько запросов подряд обслуживает одна модель, прежде чем ротация перейдёт дальше.',
+        'routing.members': 'Участники (по порядку)',
+        'routing.addMember': 'Добавить участника',
+        'routing.memberEmpty': 'Участников пока нет — нажмите «Добавить участника», чтобы выбрать из списка моделей.',
+        'routing.moveUp': 'Вверх',
+        'routing.moveDown': 'Вниз',
+        'routing.removeMember': 'Убрать',
+        'routing.pickModel': 'Выберите модель',
+        'routing.searchModel': 'Поиск по id или названию модели',
+        'routing.noModel': 'Нет подходящих моделей.',
+        'routing.usable': 'Доступна',
+        'routing.notUsable': 'Сейчас недоступна',
+        'routing.missing': 'Участники вне списка моделей: {ids}',
+        'routing.notUsableWhy': 'Цепочка хранится как есть и не переписывается из-за того, что канал сегодня закрыт; она снова заработает сама, когда эти id появятся в списке моделей. Если id содержит опечатку, отредактируйте цепочку и исправьте её.',
+        'routing.resolved': 'Разрешается в',
+        'routing.memberCount': '{n} участников',
+        'routing.save': 'Сохранить цепочку',
+        'routing.saved': 'Сохранено',
+        'routing.savedBody': 'Цепочка сохранена.',
+        'routing.failed': 'Не сохранено',
+        'routing.loadFailed': 'Не удалось прочитать настройки цепочек',
+        'routing.ioExport': 'Экспорт JSON',
+        'routing.ioImport': 'Импорт JSON',
+        'routing.ioNote': 'В JSON цепочек только определения цепочек — ни аккаунтов, ни секретов, ни других настроек. Импорт заменяет все текущие цепочки, а не сливает их; после импорта проверьте итоговые модели в списке.',
+        'routing.ioInvalid': 'Импорт невозможен: файл не является корректным JSON цепочек или не совпадает по структуре.',
+        'routing.ioTooBig': 'JSON цепочек больше 2 МиБ и не был импортирован.',
+        'routing.ioExported': 'Скачивание JSON цепочек началось.',
+        'routing.ioImported': 'Импортировано цепочек: {n}.',
+        'routing.ioConfirm': 'Импорт заменит все текущие цепочки ({n}), а не сольёт их. Аккаунты, секреты и другие настройки не изменятся. Продолжить?',
+        'routing.ioExportFailed': 'Не удалось экспортировать JSON цепочек.',
+        'routing.ioImportFailed': 'Не удалось импортировать цепочки: {reason}',
+        'routing.cancel': 'Отмена',
+        'routing.edit': 'Изменить',
+        'routing.delete': 'Удалить',
+        'routing.deleteConfirm': 'Подтвердить удаление',
+        'routing.deleteWarn': 'После удаления этот id модели сразу исчезнет из списка моделей; клиент, который ещё ссылается на него, получит 404.',
+        'routing.enabled': 'Включено',
+        'routing.channel.free': 'Бесплатный канал',
+        'routing.channel.eac': 'EAC сооплата',
+        'routing.channel.kilo': 'Kilo',
+        'routing.channel.aggregate': 'Агрегатор',
+        'routing.channel.combo': 'Цепочка',
+        'gw.clientsTitle': 'Подключить клиент',
+        'gw.clientsHint': 'Как порт переадресации бесплатного канала (включается в разделе «Локальная переадресация» на странице бесплатных моделей) подключается к каждому клиенту: адреса и ключи ниже сгенерированы по фактически занятому порту и реальному ключу.',
+        'gw.clientsOff': 'Порт переадресации выключен',
+        'gw.clientsOffHint': 'Сначала включите его в разделе «Локальная переадресация» на странице бесплатных моделей — только тогда здесь появятся рабочий адрес и рецепты.',
+        'gw.clientsModels': '{n} доступных моделей',
+      },
     }
 
     // ── styles ────────────────────────────────────────────────────────────────
@@ -2186,7 +3327,7 @@ window.__ModuleLoader__.load({
 /* ── 键盘可达性：只给键盘聚焦画聚焦环，鼠标点击不出现 ─────────────────── */
 .ofm_root :focus-visible{outline:2px solid color-mix(in srgb,var(--dsw-alias-state-business-primary) 78%,transparent);outline-offset:2px;box-shadow:0 0 0 4px color-mix(in srgb,var(--dsw-alias-state-business-primary) 13%,transparent)}
 /* ══ 页头 hero ═════════════════════════════════════════════════════════ */
-.ofm_hero{position:relative;display:flex;flex-direction:column;gap:14px;padding:22px 24px;border-radius:20px;border:1px solid color-mix(in srgb,var(--dsw-alias-border-l2) 78%,transparent);background:linear-gradient(165deg,color-mix(in srgb,var(--dsw-alias-bg-layer-3) 88%,transparent),color-mix(in srgb,var(--dsw-alias-bg-layer-1) 82%,transparent));overflow:hidden}
+.ofm_hero{position:relative;display:flex;flex-direction:column;gap:14px;padding:22px 24px;border-radius:20px;border:1px solid color-mix(in srgb,var(--dsw-alias-border-l2) 78%,transparent);background:var(--dsw-alias-bg-layer-2);overflow:hidden}
 .ofm_hero>*{position:relative}
 .ofm_pagehead{display:flex;align-items:flex-end;gap:14px;flex-wrap:wrap}
 .ofm_pagetitle{display:flex;flex-direction:column;gap:6px;min-width:0}
@@ -2309,7 +3450,7 @@ window.__ModuleLoader__.load({
 .ofm_chips{display:flex;gap:6px;flex-wrap:wrap}
 .ofm_chip{display:inline-flex;align-items:center;gap:6px;font-size:11px;padding:3px 10px;border-radius:999px;border:1px solid var(--dsw-alias-border-l1);background:color-mix(in srgb,var(--dsw-alias-bg-layer-1) 72%,transparent);cursor:pointer;color:var(--dsw-alias-label-secondary);transition:border-color .16s ease,color .16s ease,background .16s ease}
 .ofm_chip:hover{color:var(--dsw-alias-label-primary);border-color:var(--dsw-alias-border-l2)}
-.ofm_chip[aria-pressed="true"]{border-color:color-mix(in srgb,currentColor 55%,transparent);background:var(--dsw-alias-bg-layer-2)}
+.ofm_chip[aria-pressed="true"]{border-color:color-mix(in srgb,currentColor 55%,transparent);background:color-mix(in srgb,var(--dsw-alias-bg-layer-2) 70%,transparent)}
 .ofm_swatch{width:8px;height:8px;border-radius:3px;flex:none}
 /* ══ 数据表格 ══════════════════════════════════════════════════════════ */
 .ofm_table{width:100%;min-width:760px;border-collapse:collapse;font-size:11.5px}
@@ -2500,10 +3641,7 @@ window.__ModuleLoader__.load({
 @keyframes ofmrays{from{transform:translateX(-14px) rotate(-.4deg)}to{transform:translateX(14px) rotate(.4deg)}}
 .ofm_tankshine{position:absolute;inset:0;pointer-events:none;background:linear-gradient(196deg,rgb(255 255 255 / 13%) 0%,transparent 32%)}
 @media (prefers-reduced-motion:reduce){.ofm_wave,.ofm_bubble,.ofm_fish,.ofm_tankrays{animation:none}}
-/* ══ 三页外壳：实心分层底 · 导航 · 页过渡 ═══════════════════════════════
-   Surfaces are opaque theme layers (layer-1/2/3), so nothing depends on a
-   blur sampling the backdrop: the page reads the same over any host
-   background, and scrolling stays cheap. */
+/* ══ 三页外壳：导航 · 页过渡 ═════════════════════════════════════════════ */
 .ofm_shell{position:relative;display:flex;flex-direction:column;gap:18px;max-width:1120px;isolation:isolate}
 @keyframes ofmdrift{0%{transform:translate3d(0,0,0) scale(1)}50%{transform:translate3d(3vw,2vh,0) scale(1.09)}100%{transform:translate3d(-3vw,-2vh,0) scale(.96)}}
 .ofm_nav{position:sticky;top:0;z-index:30;display:grid;grid-template-columns:1fr auto;align-items:center;gap:8px 12px;padding:10px 12px;border-radius:16px;border:1px solid color-mix(in srgb,var(--dsw-alias-border-l2) 82%,transparent);background:var(--dsw-alias-bg-layer-2);box-shadow:inset 0 1px 0 rgb(255 255 255 / 7%),0 8px 26px rgb(0 0 0 / 10%)}
@@ -2529,7 +3667,7 @@ window.__ModuleLoader__.load({
 .ofm_nav .ofm_starbtn{grid-column:2;grid-row:1;justify-self:end}
 .ofm_page{display:flex;flex-direction:column;gap:20px;animation:ofmpagein .4s cubic-bezier(.16,1,.3,1)}
 @keyframes ofmpagein{from{opacity:0;transform:translateY(12px)}to{opacity:1;transform:none}}
-/* ── 实心叠层表面：层 2 做面板底，不再依赖任何背景滤镜，滚动更顺 */
+/* ── 卡片表面：实色层，无毛玻璃 */
 .ofm_glass{background:var(--dsw-alias-bg-layer-2);border:1px solid color-mix(in srgb,var(--dsw-alias-border-l2) 78%,transparent);box-shadow:inset 0 1px 0 rgb(255 255 255 / 6%),0 12px 34px rgb(0 0 0 / 9%)}
 .ofm_root .ofm_hero,.ofm_root .ofm_panel,.ofm_root .ofm_ann,.ofm_root .ofm_modal{background:var(--dsw-alias-bg-layer-2);box-shadow:inset 0 1px 0 rgb(255 255 255 / 7%),0 14px 40px rgb(0 0 0 / 10%)}
 /* ══ 鱼缸加大版（页头） ════════════════════════════════════════════════ */
@@ -2721,7 +3859,7 @@ window.__ModuleLoader__.load({
 /* hover：kinetic tension —— 位移压浅(-1px)，去掉外投影，靠边色提亮+高光增强传递"浮起" */
 .ofm_root .ofm_card:hover{
   transform: translateY(-1px) !important;
-  border-color: color-mix(in srgb, var(--dsw-alias-state-business-primary) 58%, var(--dsw-alias-border-l2)) !important;
+  border-color: color-mix(in srgb, var(--dsw-alias-label-primary) 40%, var(--dsw-alias-border-l2)) !important;
   box-shadow: inset 0 1px 0 rgb(255 255 255 / 11%), inset 0 -12px 24px -16px rgb(0 0 0 / 10%) !important;
 }
 
@@ -2733,9 +3871,23 @@ window.__ModuleLoader__.load({
   box-shadow: inset 0 1px 0 rgb(255 255 255 / 7%) !important;
   transition: transform .16s var(--ease-settle), border-color .2s var(--ease-instrument), background .2s var(--ease-instrument), box-shadow .2s var(--ease-instrument), opacity .16s var(--ease-instrument) !important;
 }
+.ofm_root .ofm_btn::after{
+  content: "" !important;
+  position: absolute !important;
+  top: 0 !important; bottom: 0 !important;
+  left: -60% !important; width: 42% !important;
+  background: linear-gradient(100deg, transparent, rgb(255 255 255 / 14%), transparent) !important;
+  transform: skewX(-18deg) !important;
+  transition: left .5s var(--ease-instrument) !important;
+  pointer-events: none !important;
+}
+/* hover：扫光滑过（exit slower than press）；去掉原外投影，仅留顶部高光 */
 .ofm_root .ofm_btn:hover:not(:disabled){
   transform: translateY(-1px) !important;
   box-shadow: inset 0 1px 0 rgb(255 255 255 / 10%) !important;
+}
+.ofm_root .ofm_btn:hover:not(:disabled)::after{
+  left: 118% !important;
 }
 /* active：快速陷落(.09s) + 内阴影加深=物理按压；松开靠 --ease-settle 回弹 */
 .ofm_root .ofm_btn:active:not(:disabled){
@@ -2849,6 +4001,11 @@ window.__ModuleLoader__.load({
   /* 开关捏扁还原 */
   .ofm_root .ofm_switch:active i::after{
     width: 14px !important;
+  }
+  /* 扫光条砍掉 */
+  .ofm_root .ofm_btn::after,
+  .ofm_root .ofm_starbtn::after{
+    content: none !important;
   }
   /* 呼吸灯停跳，但保留颜色状态 */
   .ofm_root .ofm_dot.ok{
@@ -3017,7 +4174,7 @@ window.__ModuleLoader__.load({
 }
 .ofm_root .ofm_stat:hover,
 .ofm_root .ofm_kvc:hover{
-  border-color: color-mix(in srgb, var(--dsw-alias-state-business-primary) 38%, var(--dsw-alias-border-l1)) !important;
+  border-color: color-mix(in srgb, var(--dsw-alias-label-primary) 30%, var(--dsw-alias-border-l1)) !important;
   box-shadow: inset 0 1px 0 rgb(255 255 255 / 7%) !important;
   transform: translateY(-1px) !important;
 }
@@ -3114,7 +4271,6 @@ window.__ModuleLoader__.load({
 @media (max-width:600px){.ofm_duo{grid-template-columns:1fr}.ofm_picklist{grid-template-columns:1fr}.ofm_member{flex-wrap:wrap}}
 @media (prefers-reduced-motion:reduce){.ofm_rise,.ofm_page{animation:none}.ofm_pickrow,.ofm_member,.ofm_meter i,.ofm_card,.ofm_kpi,.ofm_chan{transition:none}.ofm_root .ofm_card:hover,.ofm_pickrow:hover:not(:disabled){transform:none}}
 
-.ofm_navtools{grid-column:2;grid-row:1;display:flex;align-items:center;justify-self:end;gap:12px;flex-wrap:wrap}
 .ofm_tank[data-ofm-motion="off"] *{animation-play-state:paused!important}
 .ofm_root[data-ofm-active="false"] *,
 .ofm_root[data-ofm-active="false"] *::before,
@@ -3155,7 +4311,7 @@ window.__ModuleLoader__.load({
 .ofm_engineicon:hover svg{transform:rotate(12deg)}
 .ofm_engineframe{display:block;width:100%;height:min(65dvh,clamp(420px,calc(100dvh - 340px),900px));border:1px solid var(--dsw-alias-border-l1);border-radius:10px;background:var(--dsw-alias-bg-layer-1);color-scheme:normal;animation:ofm_engineframe_in .4s ease}
 @keyframes ofm_engineframe_in{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
-.ofm_engineempty{display:flex;flex-direction:column;align-items:flex-start;gap:14px;padding:34px 26px;border:1px dashed var(--dsw-alias-border-l2);border-radius:10px;animation:ofm_workspaceview_in .3s ease}
+.ofm_engineempty{display:flex;flex-direction:column;align-items:flex-start;gap:14px;padding:var(--ofm-s5) var(--ofm-s4);border:1px solid var(--dsw-alias-border-l1);border-radius:var(--ofm-r-l);background:var(--dsw-alias-bg-layer-2);box-shadow:inset 0 1px 0 rgb(255 255 255 / 4%);animation:ofm_workspaceview_in .3s ease}
 .ofm_enginestarting{display:inline-flex;align-items:center;gap:9px}
 .ofm_enginestarting::before{content:"";width:13px;height:13px;border-radius:50%;flex:none;border:2px solid color-mix(in srgb,var(--dsw-alias-state-business-primary) 32%,transparent);border-top-color:var(--dsw-alias-state-business-primary);animation:ofm_engine_spin .9s linear infinite}
 @keyframes ofm_engine_spin{to{transform:rotate(360deg)}}
@@ -3195,9 +4351,6 @@ window.__ModuleLoader__.load({
 .ofm_shell :is(input,textarea,select){max-width:100%}
 @media(max-width:420px){
  .ofm_shell .ofm_nav{gap:8px;padding:8px}
- .ofm_shell .ofm_navtools{gap:8px}
- .ofm_shell .ofm_navtools .ofm_switch span{display:none}
- .ofm_shell .ofm_navtools .ofm_starbtn{font-size:0;padding:6px;gap:0}
 }
 /* ── 扩展市场卡片与详情抽屉（2.8.1 新增页签，其余样式全部复用既有令牌） ── */
 .ofm_extcard{gap:10px;padding-left:17px}
@@ -3206,9 +4359,11 @@ window.__ModuleLoader__.load({
 .ofm_extcard.enhancement::before{background:linear-gradient(180deg,var(--dsw-alias-state-success-primary),color-mix(in srgb,var(--dsw-alias-state-success-primary) 30%,transparent))}
 .ofm_extcard:hover::before{opacity:1}
 .ofm_extgrid>.ofm_extcard{animation:ofmrisein .4s var(--ease-instrument) backwards;animation-delay:calc(var(--i,0)*45ms)}
-.ofm_extskel{position:relative;overflow:hidden;border-radius:13px;border:1px solid var(--dsw-alias-border-l2);background:color-mix(in srgb,var(--dsw-alias-bg-layer-3) 80%,transparent);min-height:150px;padding:13px;display:flex;flex-direction:column;gap:9px;justify-content:center;animation:ofmrisein .4s var(--ease-instrument) backwards;animation-delay:calc(var(--i,0)*45ms)}
+/* 骨架与真实卡片同高同节奏：加载完成时网格不跳动 */
+.ofm_extskel{position:relative;overflow:hidden;border-radius:13px;border:1px solid var(--dsw-alias-border-l2);background:color-mix(in srgb,var(--dsw-alias-bg-layer-3) 80%,transparent);min-height:172px;padding:16px 16px 14px 17px;display:flex;flex-direction:column;gap:9px;animation:ofmrisein .4s var(--ease-instrument) backwards;animation-delay:calc(var(--i,0)*45ms)}
 .ofm_extskel::after{content:"";position:absolute;inset:0;pointer-events:none;background:linear-gradient(100deg,transparent 30%,color-mix(in srgb,var(--dsw-alias-bg-layer-1) 55%,transparent) 50%,transparent 70%);transform:translateX(-100%);animation:ofm-skel-shine 1.8s ease-in-out infinite}
 .ofm_extskel i{display:block;height:11px;border-radius:6px;background:color-mix(in srgb,var(--dsw-alias-label-secondary) 14%,transparent);animation:ofmpulse 1.8s ease-in-out infinite}
+.ofm_extskel i:first-child{height:34px;width:34px !important;border-radius:10px}
 .ofm_extdetail{width:min(560px,92vw)}
 .ofm_extdetail:focus{outline:none}
 .ofm_extcard .ofm_id{white-space:normal;text-overflow:clip;line-height:1.5}
@@ -3219,7 +4374,8 @@ window.__ModuleLoader__.load({
 .ofm_extavatar.enhancement{background:linear-gradient(135deg,var(--dsw-alias-state-success-primary),color-mix(in srgb,var(--dsw-alias-state-success-primary) 55%,#000));box-shadow:inset 0 1px 0 rgb(255 255 255 / 22%),0 2px 6px color-mix(in srgb,var(--dsw-alias-state-success-primary) 30%,transparent)}
 .ofm_extcard:hover .ofm_extavatar{transform:scale(1.06)}
 .ofm_extcard .ofm_cardhead{gap:6px}
-.ofm_extblurb{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;min-height:0}
+/* 简介固定两行：等高网格里所有卡片的标签行落在同一水平线 */
+.ofm_extblurb{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;min-height:0;height:2.9em;font-size:11.5px;line-height:1.45}
 .ofm_extfoot{display:flex;gap:8px;align-items:center;padding-top:9px;margin-top:auto;border-top:1px solid color-mix(in srgb,var(--dsw-alias-border-l1) 72%,transparent)}
 .ofm_extfoot .ofm_btn+.ofm_btn,.ofm_extfoot .ofm_badge{margin-left:auto}
 /* 工具行：搜索框内嵌 / 快捷键角标 */
@@ -3227,8 +4383,15 @@ window.__ModuleLoader__.load({
 .ofm_extsearch{position:relative;display:inline-flex;align-items:center}
 .ofm_extsearch .ofm_input{padding-right:30px}
 .ofm_kbd{position:absolute;right:9px;pointer-events:none;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:10.5px;line-height:1;padding:3px 6px;border-radius:6px;border:1px solid var(--dsw-alias-border-l2);color:var(--dsw-alias-label-tertiary);background:var(--dsw-alias-bg-layer-1);box-shadow:inset 0 -1px 0 var(--dsw-alias-border-l1)}
-/* 空态与详情弹层 */
-.ofm_extempty{display:flex;flex-direction:column;align-items:center;gap:10px;padding:34px 12px;border:1px dashed var(--dsw-alias-border-l2);border-radius:14px}
+/* 空态：与页面同语言的中性卡，不再是一圈虚线 */
+.ofm_extempty{
+  display:flex;flex-direction:column;align-items:center;gap:var(--ofm-s3);
+  padding:var(--ofm-s6) var(--ofm-s4);
+  border:1px solid var(--dsw-alias-border-l1);border-radius:var(--ofm-r-l);
+  background:var(--dsw-alias-bg-layer-2);
+  box-shadow:inset 0 1px 0 rgb(255 255 255 / 4%);
+}
+.ofm_extempty .ofm_note{margin:0;text-align:center;max-width:44ch}
 .ofm_extorigins{display:flex;flex-wrap:wrap;gap:6px}
 .ofm_extorigins code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:10.5px;padding:3px 8px;border-radius:7px;border:1px solid var(--dsw-alias-border-l1);background:color-mix(in srgb,var(--dsw-alias-bg-layer-1) 74%,transparent);color:var(--dsw-alias-label-secondary)}
 .ofm_extdetail .ofm_anntitle{font-size:16.5px}
@@ -3283,6 +4446,565 @@ window.__ModuleLoader__.load({
 .ofm_fbseg:hover:not(:disabled){color:var(--dsw-alias-label-primary)}
 .ofm_fbseg:disabled{cursor:default;opacity:.6}
 .ofm_fbseg:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:2px}
+
+/* ═══════════════════════════════════════════════════════════════════════
+   黑白设计系统（2026-12-05 重做）
+   思路：层级靠「三层表面 + 描边 + 顶部内高光 + 投影」读出来，不靠彩色堆叠。
+   品牌蓝只出现在交互强调位（主按钮、选中态、链接、渠道卡顶线）；
+   状态色（绿/橙/红）只留给可用性徽章；其余走中性灰阶。
+   这里的规则写在样式表最末尾，是最后一条覆盖层：上面几千行历史样式
+   仍然生效，但凡与下述令牌冲突的，一律以这里为准。
+   ═══════════════════════════════════════════════════════════════════════ */
+.ofm_root{
+  /* 中性色阶：--ofm-ink 随宿主明暗翻转，--ofm-paper 永远是它的反面 */
+  --ofm-ink:var(--dsw-alias-label-primary);
+  --ofm-ink-2:var(--dsw-alias-label-secondary);
+  --ofm-ink-3:var(--dsw-alias-label-tertiary);
+  --ofm-paper:var(--dsw-alias-bg-layer-1);
+  --ofm-well:var(--dsw-alias-bg-layer-2);
+  --ofm-hair:var(--dsw-alias-border-l1);
+  --ofm-line:var(--dsw-alias-border-l2);
+  /* 状态色：只给可用性徽章 */
+  --ofm-ok:var(--dsw-alias-state-success-primary);
+  --ofm-warn:var(--dsw-alias-state-warning-primary,#f0a441);
+  --ofm-bad:var(--dsw-alias-state-error-primary);
+  /* 强调色：主按钮 / 选中态 / 链接。默认取宿主品牌蓝，宿主没给就退到中性墨色 */
+  --ofm-accent:var(--dsw-alias-state-business-primary,var(--dsw-alias-label-primary));
+  --ofm-accent-soft:color-mix(in srgb,var(--ofm-accent) 12%,transparent);
+  --ofm-accent-line:color-mix(in srgb,var(--ofm-accent) 42%,transparent);
+  /* 间距与圆角节奏：4 的倍数，卡片内边距全站统一 */
+  --ofm-s1:4px;--ofm-s2:8px;--ofm-s3:12px;--ofm-s4:16px;--ofm-s5:20px;--ofm-s6:24px;
+  --ofm-r-s:8px;--ofm-r-m:12px;--ofm-r-l:16px;--ofm-r-xl:20px;
+  /* 动效：进场快、收场慢；位移只用 1–2px，靠缓动曲线给质感 */
+  --ofm-out:cubic-bezier(.16,1,.3,1);
+  --ofm-spring:cubic-bezier(.34,1.4,.4,1);
+  --ofm-t-fast:140ms;--ofm-t:220ms;--ofm-t-slow:320ms;
+  /* 三档投影：贴地 / 悬停升起 / 浮层。带一点品牌色偏，暗色下也不发灰 */
+  --ofm-shadow-1:0 1px 2px rgb(0 0 0 / 6%),0 2px 6px -2px color-mix(in srgb,var(--ofm-accent) 10%,transparent);
+  --ofm-shadow-2:0 10px 28px -14px rgb(0 0 0 / 26%),0 2px 6px -2px color-mix(in srgb,var(--ofm-accent) 16%,transparent);
+  --ofm-shadow-3:0 24px 56px -20px rgb(0 0 0 / 38%),0 4px 12px -4px color-mix(in srgb,var(--ofm-accent) 14%,transparent);
+  /* 顶部内高光：让平色块读出「被光打到」，是层次感的主要来源 */
+  --ofm-sheen:inset 0 1px 0 rgb(255 255 255 / 7%);
+  gap:calc(var(--ofm-s4)*1.25);
+}
+/* 页：整页淡入上移 6px；卡片网格错峰进场 */
+.ofm_page{gap:var(--ofm-s5);animation:ofmpagein .38s var(--ofm-out) both}
+@keyframes ofmpagein{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+@keyframes ofmrisein{from{opacity:0;transform:translateY(8px) scale(.985)}to{opacity:1;transform:none}}
+
+/* ── 表面：面板 / 卡片 / 浮层 ─────────────────────────────────────────
+   统一 1px 描边 + 顶部内高光 + 贴地投影；hover 时描边转深、阴影升起、位移 1px。
+   面板比卡片「更高一层」：面板带毛玻璃，卡片是实底。 */
+.ofm_root .ofm_panel,
+.ofm_root .ofm_card,
+.ofm_root .ofm_chan,
+.ofm_root .ofm_provider{
+  border:1px solid var(--ofm-line);
+  border-radius:var(--ofm-r-l);
+  background:var(--ofm-paper)!important;
+  box-shadow:var(--ofm-shadow-1),var(--ofm-sheen)!important;
+  transition:border-color var(--ofm-t) var(--ofm-out),box-shadow var(--ofm-t-slow) var(--ofm-out),transform var(--ofm-t) var(--ofm-out)!important;
+}
+.ofm_root .ofm_panel{
+  background:var(--ofm-paper)!important;
+}
+.ofm_root .ofm_card,
+.ofm_root .ofm_chan,
+.ofm_root .ofm_provider{border-radius:var(--ofm-r-m)}
+.ofm_root :is(.ofm_card,.ofm_chan,.ofm_provider):hover{
+  border-color:color-mix(in srgb,var(--ofm-accent) 46%,var(--ofm-line))!important;
+  box-shadow:var(--ofm-shadow-2),var(--ofm-sheen)!important;
+  transform:translateY(-1px)!important;
+}
+/* 渠道卡顶部那条品牌渐变线：类型一眼可辨，也是整页唯一的大面积强调 */
+.ofm_root .ofm_chan::before{
+  background:linear-gradient(90deg,var(--ofm-accent),color-mix(in srgb,var(--ofm-accent) 24%,transparent));
+  opacity:.85;height:2px;
+}
+.ofm_root .ofm_chan:hover::before{opacity:1}
+.ofm_root .ofm_chanlogo{
+  background:var(--ofm-accent);color:#fff;
+  box-shadow:0 1px 2px color-mix(in srgb,var(--ofm-accent) 40%,transparent);border-radius:var(--ofm-r-s);
+}
+.ofm_root .ofm_chan:hover .ofm_chanlogo{transform:none}
+.ofm_root .ofm_chanstate{border-color:var(--ofm-hair);background:var(--ofm-well)}
+.ofm_root .ofm_extcard::before{background:var(--ofm-accent);opacity:.5}
+.ofm_root .ofm_extcard:hover::before{opacity:1}
+.ofm_root .ofm_extavatar{background:var(--ofm-accent);color:#fff;box-shadow:0 1px 2px color-mix(in srgb,var(--ofm-accent) 36%,transparent)}
+.ofm_root .ofm_extavatar.enhancement{
+  background:var(--ofm-well);color:var(--ofm-ink-2);
+  border:1px solid var(--ofm-line);box-shadow:none;
+}
+/* 面板标题：小字 + 字距，读作标签而不是标题 */
+.ofm_root .ofm_paneltitle{font-size:11px;font-weight:650;letter-spacing:.6px;text-transform:uppercase;color:var(--ofm-ink-3)}
+.ofm_root .ofm_sec{gap:var(--ofm-s3)}
+.ofm_root .ofm_sechead{padding-bottom:var(--ofm-s2);border-bottom:1px solid var(--ofm-hair);gap:var(--ofm-s2) var(--ofm-s3)}
+.ofm_root .ofm_sec_title{font-size:13px;font-weight:680;letter-spacing:-.1px;color:var(--ofm-ink)}
+.ofm_root .ofm_sec_hint{font-size:11.5px;color:var(--ofm-ink-3)}
+
+/* ── 页头 hero：干净实色表面 ──────────────────────────────────────────── */
+.ofm_root .ofm_hero{
+  position:relative;overflow:hidden;
+  border:1px solid var(--ofm-line);border-radius:var(--ofm-r-xl);
+  background:var(--ofm-paper)!important;
+  box-shadow:var(--ofm-shadow-1),var(--ofm-sheen)!important;
+  padding:var(--ofm-s5);gap:var(--ofm-s4);
+}
+.ofm_root .ofm_hero>*{position:relative}
+.ofm_root .ofm_pagetitle h2{
+  font-size:20px;font-weight:700;letter-spacing:-.4px;
+  color:var(--ofm-ink);
+}
+.ofm_root .ofm_pagesub{font-size:12px;color:var(--ofm-ink-2);max-width:64ch}
+.ofm_root .ofm_glass{
+  background:var(--ofm-well);
+  border-color:var(--ofm-line);
+}
+
+/* ── 卡片内部节奏：统一内边距、统一头/身/脚 ─────────────────────────── */
+.ofm_root .ofm_card{gap:var(--ofm-s2);padding:var(--ofm-s4) var(--ofm-s4) var(--ofm-s3)}
+.ofm_root .ofm_cardhead{gap:6px;min-height:20px}
+.ofm_root .ofm_cardname{font-size:13.5px;font-weight:660;letter-spacing:-.15px;color:var(--ofm-ink)}
+.ofm_root .ofm_id{font-size:10.5px;color:var(--ofm-ink-3)}
+.ofm_root .ofm_tags{gap:4px}
+.ofm_root .ofm_metrics{font-size:10.5px;color:var(--ofm-ink-3);gap:var(--ofm-s3)}
+/* 卡片脚（开关/按钮行）贴底，等高网格里自然对齐 */
+.ofm_root .ofm_card>.ofm_row:last-child,
+.ofm_root .ofm_card>.ofm_sec:last-child{margin-top:auto;padding-top:var(--ofm-s2)}
+
+/* ── 网格：等高列，卡片不再大小不均 ─────────────────────────────────── */
+.ofm_root .ofm_grid{grid-template-columns:repeat(auto-fill,minmax(min(268px,100%),1fr));gap:var(--ofm-s3);align-items:stretch}
+.ofm_root .ofm_grid>.ofm_card{height:100%}
+.ofm_root .ofm_chanwrap{grid-template-columns:repeat(auto-fill,minmax(min(330px,100%),1fr));gap:var(--ofm-s3);align-items:stretch}
+.ofm_root .ofm_chanwrap>.ofm_chan{height:100%}
+.ofm_root .ofm_extgrid{align-items:stretch}
+
+/* ── 徽章/标签：默认中性；只有状态徽章带色 ─────────────────────────── */
+.ofm_root :is(.ofm_tag,.ofm_chip,.ofm_pill,.ofm_chantag,.ofm_badge){
+  font-size:10.5px;font-weight:560;line-height:1;
+  padding:4px 8px;border-radius:999px;
+  border:1px solid var(--ofm-hair);background:var(--ofm-well);color:var(--ofm-ink-2);
+  box-shadow:none;
+}
+.ofm_root .ofm_tag.cap,
+.ofm_root .ofm_tag.cap.fast,
+.ofm_root .ofm_chantag{
+  border-color:var(--ofm-line);background:transparent;color:var(--ofm-ink);
+  font-weight:620;
+}
+.ofm_root .ofm_tag.fast{color:var(--ofm-ok);border-color:color-mix(in srgb,var(--ofm-ok) 40%,transparent);background:color-mix(in srgb,var(--ofm-ok) 10%,transparent)}
+.ofm_root .ofm_badge{font-weight:620}
+.ofm_root .ofm_badge.available{color:var(--ofm-ok);border-color:color-mix(in srgb,var(--ofm-ok) 40%,transparent);background:color-mix(in srgb,var(--ofm-ok) 10%,transparent)}
+.ofm_root .ofm_badge.region-blocked{color:var(--ofm-warn);border-color:color-mix(in srgb,var(--ofm-warn) 40%,transparent);background:color-mix(in srgb,var(--ofm-warn) 10%,transparent)}
+.ofm_root .ofm_badge.throttled,
+.ofm_root .ofm_badge.unavailable{color:var(--ofm-bad);border-color:color-mix(in srgb,var(--ofm-bad) 40%,transparent);background:color-mix(in srgb,var(--ofm-bad) 10%,transparent)}
+.ofm_root .ofm_badge.unknown{color:var(--ofm-ink-3);border-color:var(--ofm-hair);background:var(--ofm-well)}
+.ofm_root :is(.ofm_newtag,.ofm_hottag){
+  background:var(--ofm-ink);color:var(--ofm-paper);box-shadow:none;
+  font-size:9.5px;font-weight:700;letter-spacing:.4px;text-transform:uppercase;padding:3px 7px;
+}
+.ofm_root .ofm_caplabel{font-size:10px;color:var(--ofm-ink-3);letter-spacing:.3px}
+
+/* ── 按钮：黑底主按钮 / 描边次按钮 / 无框幽灵按钮 ────────────────────── */
+.ofm_root .ofm_btn{
+  font-size:12px;font-weight:600;padding:7px 14px;border-radius:var(--ofm-r-s);
+  border:1px solid var(--ofm-line);background:var(--ofm-paper);color:var(--ofm-ink);
+  box-shadow:var(--ofm-shadow-1);overflow:hidden;position:relative;
+  transition:transform var(--ofm-t-fast) var(--ofm-out),border-color var(--ofm-t) var(--ofm-out),background var(--ofm-t) var(--ofm-out),color var(--ofm-t) var(--ofm-out),box-shadow var(--ofm-t) var(--ofm-out),opacity var(--ofm-t-fast) ease!important;
+}
+.ofm_root .ofm_btn:hover:not(:disabled){
+  border-color:color-mix(in srgb,var(--ofm-ink) 46%,var(--ofm-line));
+  background:color-mix(in srgb,var(--ofm-ink) 5%,var(--ofm-paper));
+  transform:translateY(-1px);box-shadow:var(--ofm-shadow-2);
+}
+.ofm_root .ofm_btn:active:not(:disabled){transform:scale(.97);transition-duration:80ms;box-shadow:none}
+.ofm_root .ofm_btn:focus-visible{outline:2px solid var(--ofm-ink);outline-offset:2px;box-shadow:0 0 0 4px color-mix(in srgb,var(--ofm-ink) 12%,transparent)}
+.ofm_root .ofm_btn.primary{
+  background:var(--ofm-accent);border-color:var(--ofm-accent);color:#fff;
+  box-shadow:0 1px 2px color-mix(in srgb,var(--ofm-accent) 38%,transparent);
+}
+.ofm_root .ofm_btn.primary:hover:not(:disabled){
+  background:color-mix(in srgb,var(--ofm-accent) 88%,#000);
+  border-color:color-mix(in srgb,var(--ofm-accent) 88%,#000);
+  box-shadow:0 6px 18px -8px color-mix(in srgb,var(--ofm-accent) 62%,transparent);
+}
+.ofm_root .ofm_btn.ghost{background:transparent;border-color:transparent;box-shadow:none;color:var(--ofm-ink-2)}
+.ofm_root .ofm_btn.ghost:hover:not(:disabled){background:var(--ofm-well);border-color:var(--ofm-hair);color:var(--ofm-ink);box-shadow:none}
+.ofm_root .ofm_btn:disabled{opacity:.38;cursor:default;box-shadow:none;transform:none}
+/* 「连接」等渠道主动作在无 connection 时是 disabled：保持主按钮形状、只降透明度，
+   免得它变成一块看不出是按钮的灰块。 */
+.ofm_root .ofm_chan .ofm_btn.primary:disabled{opacity:.5}
+/* 按钮扫光条：原来的斜向高光在浅底上会显脏，去掉 */
+.ofm_root .ofm_btn::after{content:none!important}
+
+/* ── 输入框 ─────────────────────────────────────────────────────────── */
+.ofm_root .ofm_input{
+  font-size:12px;padding:7px 10px;border-radius:var(--ofm-r-s);
+  border:1px solid var(--ofm-line);background:var(--ofm-well);color:var(--ofm-ink);
+  box-shadow:inset 0 1px 2px rgb(0 0 0 / 4%);
+  transition:border-color var(--ofm-t-fast) var(--ofm-out),background var(--ofm-t-fast) var(--ofm-out),box-shadow var(--ofm-t) var(--ofm-out);
+}
+.ofm_root .ofm_input:hover{border-color:color-mix(in srgb,var(--ofm-accent) 34%,var(--ofm-line))}
+.ofm_root .ofm_input:focus{
+  outline:none;background:var(--ofm-paper);border-color:var(--ofm-accent);
+  box-shadow:0 0 0 3px var(--ofm-accent-soft);
+}
+.ofm_root :is(input,select,textarea):focus-visible{outline:2px solid var(--ofm-accent);outline-offset:1px}
+
+/* ── 开关：选中态走品牌色，切换带一点回弹 ───────────────────────────── */
+.ofm_root .ofm_switch{font-size:12px;color:var(--ofm-ink-2);gap:var(--ofm-s2)}
+.ofm_root .ofm_switch i{width:34px;height:20px;background:var(--ofm-well);border:1px solid var(--ofm-line);box-shadow:inset 0 1px 2px rgb(0 0 0 / 6%);transition:background var(--ofm-t) var(--ofm-out),border-color var(--ofm-t) var(--ofm-out)}
+.ofm_root .ofm_switch i::after{background:var(--ofm-ink-3);box-shadow:0 1px 2px rgb(0 0 0 / 26%);transition:transform var(--ofm-t) var(--ofm-spring),background var(--ofm-t) var(--ofm-out)}
+.ofm_root .ofm_switch[aria-checked="true"] i{background:var(--ofm-accent);border-color:var(--ofm-accent)}
+.ofm_root .ofm_switch[aria-checked="true"] i::after{background:#fff;transform:translateX(14px)}
+.ofm_root .ofm_switch[aria-checked="true"]:active i::after{transform:translateX(11px)}
+.ofm_root .ofm_switch:focus-visible i{box-shadow:0 0 0 3px var(--ofm-accent-soft)}
+.ofm_root .ofm_switch:hover:not(:disabled) i{border-color:color-mix(in srgb,var(--ofm-accent) 46%,var(--ofm-line))}
+
+/* ── 统计块 / 键值卡 / 表格 ─────────────────────────────────────────── */
+.ofm_root :is(.ofm_stat,.ofm_kvc){
+  border:1px solid var(--ofm-hair);border-radius:var(--ofm-r-m);background:var(--ofm-well);
+  box-shadow:inset 0 1px 0 rgb(255 255 255 / 4%);padding:var(--ofm-s3);
+  transition:border-color var(--ofm-t) var(--ofm-out),transform var(--ofm-t) var(--ofm-out),box-shadow var(--ofm-t) var(--ofm-out);
+}
+.ofm_root :is(.ofm_stat,.ofm_kvc):hover{
+  border-color:color-mix(in srgb,var(--ofm-accent) 32%,var(--ofm-line));
+  transform:translateY(-1px);box-shadow:var(--ofm-shadow-1);
+}
+.ofm_root .ofm_stat b{font-size:17px;font-weight:680;letter-spacing:-.4px;color:var(--ofm-ink)}
+.ofm_root .ofm_stat span{font-size:10.5px;color:var(--ofm-ink-3);letter-spacing:.2px}
+.ofm_root .ofm_table th{color:var(--ofm-ink-3);border-bottom:1px solid var(--ofm-line);letter-spacing:.5px}
+.ofm_root .ofm_table td{border-bottom:1px solid var(--ofm-hair)}
+.ofm_root .ofm_table tbody tr:hover td{background:var(--ofm-accent-soft)}
+.ofm_root .ofm_table tbody tr td:first-child::before{background:var(--ofm-accent)}
+
+/* ── 浮层（弹窗/公告/详情抽屉）：实色浮层 ─────────────────────────────── */
+.ofm_root .ofm_scrim{background:color-mix(in srgb,var(--ofm-ink) 42%,transparent)}
+.ofm_root :is(.ofm_ann,.ofm_modal){
+  border:1px solid var(--ofm-line);border-radius:var(--ofm-r-xl);
+  background:var(--ofm-paper)!important;
+  box-shadow:var(--ofm-shadow-3),var(--ofm-sheen)!important;
+}
+.ofm_root .ofm_annhead{background:transparent;border-bottom:1px solid var(--ofm-hair)}
+.ofm_root .ofm_annfoot{background:var(--ofm-well);border-top:1px solid var(--ofm-hair)}
+.ofm_root .ofm_anntitle{font-size:17px;font-weight:700;letter-spacing:-.3px}
+
+/* ── Star 按钮：描边 + 品牌色图标，hover 才铺品牌底 ────────────────── */
+.ofm_root .ofm_starbtn{
+  border:1px solid color-mix(in srgb,var(--ofm-accent) 40%,var(--ofm-line));
+  background:transparent;color:var(--ofm-accent);
+  box-shadow:none;font-size:12px;font-weight:620;padding:6px 13px;
+}
+.ofm_root .ofm_starbtn:hover{
+  background:var(--ofm-accent-soft);color:var(--ofm-accent);
+  box-shadow:0 6px 16px -8px color-mix(in srgb,var(--ofm-accent) 52%,transparent);transform:translateY(-1px);
+}
+.ofm_root .ofm_starbtn:focus-visible{outline:2px solid var(--ofm-accent);outline-offset:2px}
+
+/* ── 分段控件 / 筛选 chip：选中态用品牌浅底，不铺整块实色 ───────────── */
+.ofm_root .ofm_seg{border:1px solid var(--ofm-hair);background:var(--ofm-well);box-shadow:inset 0 1px 2px rgb(0 0 0 / 4%);border-radius:var(--ofm-r-s);padding:3px}
+.ofm_root .ofm_seg button{border-radius:6px;font-weight:600;color:var(--ofm-ink-2)}
+.ofm_root .ofm_seg button[aria-pressed="true"]{
+  background:var(--ofm-paper);color:var(--ofm-accent);
+  box-shadow:0 1px 2px rgb(0 0 0 / 8%),inset 0 0 0 1px var(--ofm-accent-line);
+}
+.ofm_root .ofm_chip[aria-pressed="true"]{
+  border-color:var(--ofm-accent-line);background:var(--ofm-accent-soft);color:var(--ofm-accent);
+}
+.ofm_root .ofm_fbsegments{border:1px solid var(--ofm-hair);background:var(--ofm-well)}
+.ofm_root .ofm_fbseg[data-on="true"]{background:var(--ofm-paper);color:var(--ofm-accent);box-shadow:inset 0 0 0 1px var(--ofm-accent-line)}
+
+/* ── 骨架屏 / 加载 ─────────────────────────────────────────────────── */
+.ofm_root .ofm_skel{border-radius:var(--ofm-r-m);border-color:var(--ofm-hair);background:var(--ofm-well)}
+
+/* ── 鱼缸：水位是功能读数，水体恢复品牌蓝 / 橙 / 红三档 ─────────────── */
+.ofm_root .ofm_tank{
+  background:linear-gradient(180deg,color-mix(in srgb,var(--ofm-accent) 8%,var(--ofm-well)),var(--ofm-well));
+  box-shadow:inset 0 0 0 1px var(--ofm-hair),inset 0 -14px 28px rgb(0 0 0 / 5%);
+}
+.ofm_root .ofm_tank.ok .ofm_tankwater{
+  background:linear-gradient(180deg,color-mix(in srgb,var(--ofm-accent) 62%,transparent),var(--ofm-accent));
+}
+.ofm_root .ofm_tank.busy .ofm_tankwater{
+  background:linear-gradient(180deg,color-mix(in srgb,var(--ofm-warn) 66%,transparent),var(--ofm-warn));
+}
+.ofm_root .ofm_tank.over .ofm_tankwater{
+  background:linear-gradient(180deg,color-mix(in srgb,var(--ofm-bad) 66%,transparent),var(--ofm-bad));
+}
+.ofm_root .ofm_wave{background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 120 8' preserveAspectRatio='none'%3E%3Cpath d='M0 4 Q15 0 30 4 T60 4 T90 4 T120 4 V8 H0Z' fill='rgba(255,255,255,.55)'/%3E%3C/svg%3E") repeat-x;background-size:60px 7px}
+.ofm_root .ofm_bubble{background:color-mix(in srgb,var(--ofm-paper) 70%,transparent)}
+.ofm_root .ofm_fish svg{fill:color-mix(in srgb,var(--ofm-paper) 86%,transparent)}
+.ofm_root .ofm_tankglass{box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--ofm-ink) 12%,transparent),inset 0 18px 32px rgb(255 255 255 / 5%),inset 0 -12px 24px rgb(0 0 0 / 6%)}
+.ofm_root .ofm_tankrays{background:repeating-linear-gradient(104deg,color-mix(in srgb,var(--ofm-paper) 8%) 0 9px,transparent 9px 30px);mix-blend-mode:normal}
+.ofm_root .ofm_tankshine{background:linear-gradient(196deg,color-mix(in srgb,var(--ofm-paper) 12%) 0%,transparent 32%)}
+/* 水位徽章：档位仍用颜色，但底色收敛成描边 */
+.ofm_root .ofm_poolbadge{border-color:var(--ofm-line);background:var(--ofm-paper);box-shadow:none;font-size:12px}
+.ofm_root .ofm_poolbadge.ok{color:var(--ofm-ok);border-color:color-mix(in srgb,var(--ofm-ok) 40%,transparent)}
+.ofm_root .ofm_poolbadge.busy{color:var(--ofm-warn);border-color:color-mix(in srgb,var(--ofm-warn) 40%,transparent)}
+.ofm_root .ofm_poolbadge.over{color:var(--ofm-bad);border-color:color-mix(in srgb,var(--ofm-bad) 40%,transparent)}
+.ofm_root .ofm_pooldot{background:currentColor}
+.ofm_root .ofm_poolstats{gap:var(--ofm-s2)}
+.ofm_root .ofm_poolstats .ofm_stat{flex:1 1 84px;min-width:0;padding:var(--ofm-s2) var(--ofm-s3)}
+.ofm_root .ofm_poolstats .ofm_stat b{font-size:16px}
+
+/* ── 小按钮（.ofm_minibtn）：次级动作 ─────────────────────────────────── */
+.ofm_root .ofm_minibtn{
+  font-size:11px;font-weight:600;padding:4px 10px;border-radius:7px;
+  border:1px solid var(--ofm-line);background:var(--ofm-paper);color:var(--ofm-ink-2);
+  box-shadow:var(--ofm-shadow-1);
+  transition:transform var(--ofm-t-fast) var(--ofm-out),border-color var(--ofm-t) var(--ofm-out),color var(--ofm-t) var(--ofm-out),background var(--ofm-t) var(--ofm-out),box-shadow var(--ofm-t) var(--ofm-out);
+}
+.ofm_root .ofm_minibtn:hover:not(:disabled){
+  border-color:color-mix(in srgb,var(--ofm-accent) 46%,var(--ofm-line));
+  color:var(--ofm-ink);background:var(--ofm-well);transform:translateY(-1px);box-shadow:var(--ofm-shadow-1);
+}
+.ofm_root .ofm_minibtn:active:not(:disabled){transform:scale(.96)}
+.ofm_root .ofm_minibtn.danger:hover:not(:disabled){border-color:color-mix(in srgb,var(--ofm-bad) 50%,transparent);color:var(--ofm-bad);background:color-mix(in srgb,var(--ofm-bad) 8%,transparent)}
+/* 渠道卡里的「连接」是主动作，和全站 primary 一致 */
+.ofm_root .ofm_chan .ofm_btn.primary{background:var(--ofm-accent);border-color:var(--ofm-accent);color:#fff}
+.ofm_root .ofm_chan .ofm_btn.primary:hover:not(:disabled){background:color-mix(in srgb,var(--ofm-accent) 88%,#000);border-color:color-mix(in srgb,var(--ofm-accent) 88%,#000)}
+
+/* ── 卡片内部：等高网格里把「内容」和「动作」分成两段 ──────────────────
+   卡片高度不一的根因是每张卡的内容量不同（有的有状态说明、有的有性能条、
+   有的只有一个开关）。做法：网格拉伸成等高，卡片自身 flex 纵向铺满，
+   最后一行动作组用 margin-top:auto 钉在底部，于是同一行卡片的开关和按钮
+   永远落在同一条基线上。
+   单列布局（窄窗）里没有「同一行」这回事，钉底只会在内容与按钮之间留出
+   一片死空间 —— 所以在单列断点把 margin-top 收回去，让内容自然流动。 */
+.ofm_root .ofm_grid>.ofm_card,
+.ofm_root .ofm_chanwrap>.ofm_chan,
+.ofm_root .ofm_extgrid>.ofm_extcard{height:100%;min-width:0}
+.ofm_root .ofm_card{display:flex;flex-direction:column;gap:var(--ofm-s2);padding:var(--ofm-s4)}
+.ofm_root .ofm_card>.ofm_row:last-child,
+.ofm_root .ofm_card>.ofm_sec:last-child,
+.ofm_root .ofm_card>.ofm_perf:last-child{margin-top:auto;padding-top:var(--ofm-s3)}
+/* 卡片头：徽章靠右、名称独占一行，名称永远不被徽章挤掉 */
+.ofm_root .ofm_cardhead{gap:5px;row-gap:4px}
+.ofm_root .ofm_cardname{font-size:14px;font-weight:660;letter-spacing:-.2px;line-height:1.3;white-space:normal;overflow:visible;text-overflow:clip}
+.ofm_root .ofm_card .ofm_id{margin-top:-2px}
+/* 标签区：规格标签（灰）与能力标签（描边）分成两块，不再糊成一坨 */
+.ofm_root .ofm_card .ofm_tags{gap:4px}
+.ofm_root .ofm_card .ofm_captags{margin-top:0;padding-top:var(--ofm-s2);border-top:1px solid var(--ofm-hair)}
+.ofm_root .ofm_card .ofm_caplabel{flex-basis:100%;margin-bottom:-1px}
+/* 性能条：卡片里的次要信息，降一档字重与颜色 */
+.ofm_root .ofm_card .ofm_perf{border-top:1px solid var(--ofm-hair);padding-top:var(--ofm-s3);gap:6px 10px}
+.ofm_root .ofm_card .ofm_perfstats{gap:6px 12px;font-size:11px}
+.ofm_root .ofm_card .ofm_perflabel{font-size:10px;color:var(--ofm-ink-3)}
+.ofm_root .ofm_card .ofm_perfnum{font-size:12px;font-weight:650;color:var(--ofm-ink)}
+.ofm_root .ofm_card .ofm_perfnum.wide{font-size:12px}
+.ofm_root .ofm_card .ofm_perfbars{gap:1px}
+.ofm_root .ofm_card .ofm_perfbar{width:3px;border-radius:1px}
+.ofm_root .ofm_card .ofm_perfmore{font-size:10.5px;font-weight:600;color:var(--ofm-ink-2);padding:3px 8px;border-radius:6px;border:1px solid var(--ofm-hair);background:transparent}
+.ofm_root .ofm_card .ofm_perfmore:hover{background:var(--ofm-well);color:var(--ofm-ink)}
+.ofm_root .ofm_card .ofm_perfnote{font-size:10px;color:var(--ofm-ink-3);margin:0}
+/* 状态说明（为什么不可用）比正文更轻 */
+.ofm_root .ofm_card>.ofm_note{font-size:11px;line-height:1.5;color:var(--ofm-ink-3);margin:0}
+/* 开关行：标签与控件对齐 */
+.ofm_root .ofm_card .ofm_sec{gap:var(--ofm-s2)}
+.ofm_root .ofm_card .ofm_switch{font-size:11.5px;color:var(--ofm-ink-2)}
+
+/* ── 渠道卡：等高 + 底部动作组对齐 ───────────────────────────────────── */
+.ofm_root .ofm_chan{display:flex;flex-direction:column;gap:var(--ofm-s3);padding:var(--ofm-s4)}
+.ofm_root .ofm_chan>.ofm_chanacts:last-child{margin-top:auto;padding-top:var(--ofm-s2)}
+.ofm_root .ofm_chanhead{gap:var(--ofm-s3)}
+.ofm_root .ofm_chanid b{font-size:14px;font-weight:680;letter-spacing:-.2px;color:var(--ofm-ink)}
+.ofm_root .ofm_chanid span{font-size:11px;color:var(--ofm-ink-3)}
+.ofm_root .ofm_chanmeta{gap:var(--ofm-s3);font-size:11px;color:var(--ofm-ink-3)}
+.ofm_root .ofm_chanmeta b{color:var(--ofm-ink-2);font-weight:620}
+.ofm_root .ofm_chanstate{font-size:10.5px;font-weight:600;padding:3px 9px;border-radius:999px;border:1px solid var(--ofm-hair);background:var(--ofm-well);color:var(--ofm-ink-2)}
+.ofm_root .ofm_acct{border-color:var(--ofm-hair);background:var(--ofm-well);border-radius:var(--ofm-r-s);padding:8px 10px}
+.ofm_root .ofm_acct:hover{border-color:var(--ofm-accent-line);background:color-mix(in srgb,var(--ofm-accent) 5%,var(--ofm-well))}
+.ofm_root .ofm_modelrow{background:transparent;border:1px solid var(--ofm-hair);border-radius:var(--ofm-r-s);padding:6px 9px}
+.ofm_root .ofm_modelrow:hover{background:var(--ofm-well);border-color:var(--ofm-line)}
+
+/* ── 列表行与可选卡：hover 过渡统一走同一条缓动，按压给一点回弹 ────────── */
+.ofm_root :is(.ofm_pickrow,.ofm_member,.ofm_lane,.ofm_subaccount){
+  transition:border-color var(--ofm-t) var(--ofm-out),background var(--ofm-t) var(--ofm-out),
+    transform var(--ofm-t-fast) var(--ofm-out),box-shadow var(--ofm-t) var(--ofm-out);
+}
+.ofm_root .ofm_pickrow:hover:not(:disabled){
+  border-color:var(--ofm-accent-line);background:color-mix(in srgb,var(--ofm-accent) 5%,var(--ofm-paper));
+  transform:translateY(-1px);box-shadow:var(--ofm-shadow-1);
+}
+.ofm_root .ofm_pickrow[aria-pressed="true"]{
+  border-color:var(--ofm-accent-line);background:var(--ofm-accent-soft);
+}
+.ofm_root .ofm_pickrow:active:not(:disabled){transform:scale(.995)}
+.ofm_root .ofm_audrow{padding:2px 0;transition:background var(--ofm-t) var(--ofm-out)}
+.ofm_root .ofm_audrow:hover{background:color-mix(in srgb,var(--ofm-accent) 4%,transparent)}
+
+/* ── 页面骨架：区块之间统一间距；标题与副标题的层级拉开 ───────────────── */
+.ofm_root .ofm_page{gap:var(--ofm-s5)}
+.ofm_root .ofm_sechead{padding-bottom:var(--ofm-s2);margin-bottom:0}
+.ofm_root .ofm_sec_title{font-size:13px;font-weight:680}
+.ofm_root .ofm_sec_hint{font-size:11px}
+.ofm_root .ofm_row{gap:var(--ofm-s2)}
+/* 面板：统一内边距与间距 */
+.ofm_root .ofm_panel{padding:var(--ofm-s4);gap:var(--ofm-s3);border-radius:var(--ofm-r-l)}
+.ofm_root .ofm_paneltitle{font-size:11px;font-weight:650;letter-spacing:.6px;text-transform:uppercase;color:var(--ofm-ink-3)}
+
+/* ═══════════════════════════════════════════════════════════════════════
+   窄窗错落（2026-12-05 重做）
+   DSH 插件窗常驻 360–440px。这里的每条规则都对应一个实测出来的「挤在一起」：
+   · 5 个 KPI 用 flex 换行 → 3+2，第二行只剩两格、右侧空一块
+   · 扩展市场的搜索 / 类型 / 排序 / 自动更新 → 四条各自左对齐的散行
+   · 单列网格里卡片把动作行钉底 → 内容和按钮之间留一片死空间
+   · 导航五个分组挤到换行 → 顶部撑成三行
+   ═══════════════════════════════════════════════════════════════════════ */
+
+/* ── KPI：恒定一行、等分，永不产生孤儿行 ─────────────────────────────── */
+.ofm_root .ofm_poolstats{
+  display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);
+  gap:var(--ofm-s2);align-items:stretch;
+}
+.ofm_root .ofm_poolstats .ofm_stat{
+  flex:none;min-width:0;padding:var(--ofm-s2) var(--ofm-s3);
+  display:flex;flex-direction:column;justify-content:center;gap:2px;
+}
+.ofm_root .ofm_poolstats .ofm_stat b{font-size:16px;line-height:1.1}
+.ofm_root .ofm_poolstats .ofm_stat span{
+  font-size:10px;line-height:1.2;letter-spacing:0;
+  white-space:normal;overflow-wrap:anywhere;
+  display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;
+}
+
+/* ── 扩展市场工具栏：窄窗改单列，每个控件铺满整行 ───────────────────── */
+.ofm_root .ofm_exttoolbar{gap:var(--ofm-s2);align-items:center}
+.ofm_root .ofm_extsearch{flex:1 1 200px;min-width:0}
+.ofm_root .ofm_extsearch .ofm_input{width:100%}
+
+@media (max-width:560px){
+  /* 单列网格：没有「同一行」可比，钉底只留死空间 —— 收回 margin-top */
+  .ofm_root .ofm_grid>.ofm_card>.ofm_row:last-child,
+  .ofm_root .ofm_grid>.ofm_card>.ofm_sec:last-child,
+  .ofm_root .ofm_grid>.ofm_card>.ofm_perf:last-child,
+  .ofm_root .ofm_extgrid>.ofm_extcard>.ofm_row:last-child{margin-top:0;padding-top:var(--ofm-s2)}
+
+  .ofm_root .ofm_exttoolbar{display:grid;grid-template-columns:minmax(0,1fr);width:100%}
+  .ofm_root .ofm_exttoolbar>.ofm_extsearch,
+  .ofm_root .ofm_exttoolbar>.ofm_seg,
+  .ofm_root .ofm_exttoolbar>.ofm_btn{width:100%}
+  .ofm_root .ofm_exttoolbar .ofm_seg{display:flex;justify-content:stretch}
+  .ofm_root .ofm_exttoolbar .ofm_seg>button{flex:1 1 0;min-width:0;justify-content:center;text-align:center;padding-left:6px;padding-right:6px}
+  /* 来源 / 标签筛选这类元信息不再和开关抢一行，也不拉满整行 */
+  .ofm_root .ofm_exttoolbar>.ofm_extsource{width:auto;justify-self:start;white-space:normal}
+  .ofm_root .ofm_exttoolbar>.ofm_inlinehint{width:100%}
+
+  /* hero：标题区与 pills 各自整行，pills 左对齐不再被 margin-left:auto 甩到右边 */
+  .ofm_root .ofm_pagehead{flex-direction:column;align-items:stretch;gap:var(--ofm-s3)}
+  .ofm_root .ofm_pills{margin-left:0;width:100%}
+  /* 直接挂在 pagehead 上的动作按钮与开关不该被拉满整行 */
+  .ofm_root .ofm_pagehead>.ofm_btn,
+  .ofm_root .ofm_pagehead>.ofm_switch{align-self:flex-start}
+  .ofm_root .ofm_hero{padding:var(--ofm-s4)}
+  .ofm_root .ofm_pagetitle h2{font-size:18px}
+
+  .ofm_root .ofm_page{gap:var(--ofm-s4)}
+  .ofm_root .ofm_card,
+  .ofm_root .ofm_chan{padding:var(--ofm-s3);gap:var(--ofm-s2)}
+  .ofm_root .ofm_panel{padding:var(--ofm-s3)}
+  .ofm_root .ofm_grid{gap:var(--ofm-s2)}
+  /* 设置面板里的开关行：标签收一档字号，让「开关 + 说明徽章」留在同一行，
+     而不是把徽章挤成一行孤儿 */
+  .ofm_root .ofm_panel .ofm_switch{font-size:11px}
+  .ofm_root .ofm_panel .ofm_row>.ofm_effect{margin-left:auto}
+}
+
+/* ── 更窄（DSH 插件窗实测 360px）：导航分组收一档，保持一行 ──────────── */
+@media (max-width:440px){
+  .ofm_root .ofm_navgroup{padding:6px 8px;font-size:11.5px}
+  .ofm_root .ofm_navgroupcount{margin-left:4px;font-size:10.5px}
+  .ofm_root .ofm_nav .ofm_tab{padding:6px 10px;font-size:11.5px}
+  .ofm_root .ofm_poolstats{gap:4px}
+  .ofm_root .ofm_poolstats .ofm_stat{padding:var(--ofm-s2) 3px;align-items:center;text-align:center}
+  .ofm_root .ofm_poolstats .ofm_stat b{font-size:15px}
+  .ofm_root .ofm_poolstats .ofm_stat span{
+    font-size:9px;letter-spacing:-.15px;white-space:nowrap;
+    -webkit-line-clamp:1;overflow:hidden;
+  }
+}
+
+/* ── 焦点环统一走品牌色 ─────────────────────────────────────────────── */
+.ofm_root :focus-visible{outline:2px solid var(--ofm-accent);outline-offset:2px;box-shadow:0 0 0 4px var(--ofm-accent-soft)}
+.ofm_root ::selection{background:color-mix(in srgb,var(--ofm-accent) 20%,transparent)}
+.ofm_root ::-webkit-scrollbar-thumb{background:color-mix(in srgb,var(--ofm-ink-3) 38%,transparent)}
+.ofm_root ::-webkit-scrollbar-thumb:hover{background:color-mix(in srgb,var(--ofm-ink-3) 62%,transparent)}
+
+/* ── 动效降级：系统要求减少动态时全部收敛 ───────────────────────────── */
+@media (prefers-reduced-motion:reduce){
+  .ofm_root *,
+  .ofm_root *::before,
+  .ofm_root *::after{
+    animation-duration:.01ms!important;animation-iteration-count:1!important;
+    transition-duration:.01ms!important;
+  }
+  .ofm_root :is(.ofm_card,.ofm_chan,.ofm_extcard):hover{transform:none!important}
+}
+
+
+/* ── 暗色：页面底色比卡片更深，卡片改用 layer-2 才读得出「浮起来」 ─────
+   投影在暗底上几乎不可见，所以暗色里靠「更亮的表面 + 更明显的内高光 +
+   更亮的描边」表达层级，而不是靠阴影。 */
+@media (prefers-color-scheme: dark){
+  .ofm_root{
+    --ofm-paper:var(--dsw-alias-bg-layer-2);
+    --ofm-well:color-mix(in srgb,var(--dsw-alias-bg-layer-3) 72%,transparent);
+    --ofm-sheen:inset 0 1px 0 rgb(255 255 255 / 9%);
+    --ofm-line:color-mix(in srgb,var(--dsw-alias-border-l2) 88%,transparent);
+  }
+  .ofm_root .ofm_panel{background:var(--dsw-alias-bg-layer-2)!important}
+  .ofm_root .ofm_hero{background:var(--dsw-alias-bg-layer-2)!important}
+  .ofm_root :is(.ofm_ann,.ofm_modal){background:var(--dsw-alias-bg-layer-2)!important}
+  .ofm_root .ofm_extskel{background:color-mix(in srgb,var(--dsw-alias-bg-layer-3) 74%,transparent)}
+  .ofm_root .ofm_extempty{background:var(--dsw-alias-bg-layer-2)}
+}
+
+/* ═══════════════════════════════════════════════════════════════════════
+   双行导航（2026-12-05）
+   外观沿用上面的圆角与滑片，只改结构：第一行是分组，第二行是该分组下的全部页面。
+   原来的 14 个页签平铺在窄窗口里会折成三行，现在恒定两行。
+   ═══════════════════════════════════════════════════════════════════════ */
+.ofm_navgroups{
+  position:relative;grid-column:1 / -1;display:flex;flex-wrap:wrap;justify-content:center;gap:2px;padding:3px;
+  border-radius:13px;border:1px solid color-mix(in srgb,var(--dsw-alias-border-l1) 80%,transparent);
+  background:color-mix(in srgb,var(--dsw-alias-bg-layer-1) 62%,transparent);
+  box-shadow:inset 0 1px 2px rgb(0 0 0 / 4%);
+}
+.ofm_navgroup{
+  position:relative;z-index:1;font:inherit;font-size:12px;font-weight:600;
+  padding:6px 13px;border-radius:10px;border:0;background:transparent;
+  color:var(--dsw-alias-label-secondary);cursor:pointer;white-space:nowrap;
+  transition:color .2s ease;
+}
+.ofm_navgroup:hover{color:var(--dsw-alias-label-primary)}
+.ofm_navgroup[data-on="true"]{color:var(--dsw-alias-label-primary)}
+.ofm_navgroupcount{
+  font-variant-numeric:tabular-nums;font-weight:600;font-size:11px;
+  color:var(--dsw-alias-label-tertiary);margin-left:6px;
+}
+.ofm_groupglider{
+  position:absolute;top:0;left:0;border-radius:10px;
+  background:linear-gradient(150deg,color-mix(in srgb,var(--dsw-alias-bg-layer-3) 92%,transparent),color-mix(in srgb,var(--dsw-alias-bg-layer-2) 88%,transparent));
+  box-shadow:0 3px 10px rgb(0 0 0 / 14%),inset 0 1px 0 rgb(255 255 255 / 9%);
+  transition:transform .34s cubic-bezier(.22,.61,.36,1),width .34s cubic-bezier(.22,.61,.36,1),height .34s cubic-bezier(.22,.61,.36,1);
+  pointer-events:none;
+}
+/* 导航居中：品牌行、分组行、页签行三行都以容器中线对齐。
+   .ofm_nav 原来是 1fr/auto 两列（品牌靠左、工具靠右）；工具搬走后收成单列。
+   卡片宽度跟着内容走（fit-content + max-width:100%）：之前卡片和页面等宽、
+   内容只占中间一半，两侧那片空白读起来像排版失误，而不是留白。 */
+.ofm_nav{
+  grid-template-columns:1fr;justify-items:center;
+  width:fit-content;max-width:100%;margin-inline:auto;
+  padding:10px;
+}
+.ofm_navbrand{justify-self:center}
+.ofm_nav .ofm_tabs{justify-content:safe center;max-width:100%;min-width:0}
+.ofm_navgroups{justify-content:safe center;max-width:100%;min-width:0}
+/* 第二行不再折行：一行放不下就横向滚动，而不是把导航撑成三行 */
+.ofm_nav .ofm_tabs{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}
+.ofm_nav .ofm_tabs::-webkit-scrollbar{display:none}
+.ofm_nav .ofm_tab{flex:0 0 auto}
 `
 
     // ── helpers ───────────────────────────────────────────────────────────────
@@ -3372,7 +5094,7 @@ window.__ModuleLoader__.load({
       if (!Number.isFinite(n)) return '—'
       const digits = Math.abs(n) >= 100 ? 0 : 2
       try {
-        return n.toLocaleString(locale === 'zh' ? 'zh-CN' : 'en-US',
+        return n.toLocaleString(locale === 'zh' ? 'zh-CN' : locale === 'ru' ? 'ru-RU' : 'en-US',
           { minimumFractionDigits: digits, maximumFractionDigits: digits })
       } catch { return n.toFixed(digits) }
     }
@@ -3388,6 +5110,15 @@ window.__ModuleLoader__.load({
       return kilo(value)
     }
 
+    /** Russian relative time through Intl, so "5 минут назад" stays grammatical. */
+    function ruRelative(seconds, future, round = Math.round) {
+      const rtf = new Intl.RelativeTimeFormat('ru', { numeric: 'auto' })
+      const sign = future ? 1 : -1
+      if (seconds < 60) return rtf.format(sign * seconds, 'second')
+      if (seconds < 3600) return rtf.format(sign * round(seconds / 60), 'minute')
+      if (seconds < 86400) return rtf.format(sign * round(seconds / 3600), 'hour')
+      return rtf.format(sign * round(seconds / 86400), 'day')
+    }
     function ago(ts, locale) {
       if (!ts) return '—'
       const zh = String(locale ?? '').toLowerCase().startsWith('zh')
@@ -3396,6 +5127,7 @@ window.__ModuleLoader__.load({
       // past-tense branch printed "1 秒前" for a window still nineteen hours
       // out. `until(…)` below is the honest reading of the same instant.
       if (ts > Date.now()) return until(ts, locale)
+      if (String(locale ?? '').toLowerCase().startsWith('ru')) return ruRelative(Math.max(1, Math.round((Date.now() - ts) / 1000)), false)
       const seconds = Math.max(1, Math.round((Date.now() - ts) / 1000))
       if (seconds < 60) return zh ? `${seconds} 秒前` : `${seconds}s ago`
       const minutes = Math.round(seconds / 60)
@@ -3413,6 +5145,7 @@ window.__ModuleLoader__.load({
       // it up to "2 小时后" would overstate the wait by up to half a unit. `ago`
       // rounds because an age is a summary; a countdown is a promise.
       const seconds = Math.max(1, Math.floor((ts - Date.now()) / 1000))
+      if (String(locale ?? '').toLowerCase().startsWith('ru')) return ruRelative(seconds, true, Math.floor)
       if (seconds < 60) return zh ? `${seconds} 秒后` : `in ${seconds}s`
       const minutes = Math.floor(seconds / 60)
       if (minutes < 60) return zh ? `${minutes} 分钟后` : `in ${minutes}m`
@@ -4719,6 +6452,17 @@ window.__ModuleLoader__.load({
     function EacAuth(props) {
       const { t, auth, eacLogin } = props
       const { busy, notice, pending, copied, setCopied, refresh, login, logout, cancel } = eacLogin
+      const bodyAckKey = `ofm.eac.body-ack:v1:${API}`
+      const [bodyAcknowledged, setBodyAcknowledged] = useState(() => {
+        try { return Number(localStorage.getItem(bodyAckKey)) > 0 } catch { return false }
+      })
+      const [bodyAckFailed, setBodyAckFailed] = useState(false)
+      const acknowledgeBody = () => {
+        try {
+          localStorage.setItem(bodyAckKey, String(Date.now()))
+          setBodyAcknowledged(true); setBodyAckFailed(false)
+        } catch { setBodyAckFailed(true) }
+      }
 
       if (auth === undefined) return h('p', { className: 'ofm_note' }, t('loading'))
       if (auth.available === false && !auth.unverified) return h('p', { className: 'ofm_note' }, t('eac.noLane'))
@@ -4728,6 +6472,12 @@ window.__ModuleLoader__.load({
           eacStatusBadges(auth, t),
           auth.required === true ? h(Pill, { tone: 'err' }, t('eac.pillRequired')) : h(Pill, null, auth.required === false ? t('eac.pillCompat') : t('eac.pillUnknown'))),
         h('p', { className: 'ofm_note' }, t('eac.intro').replace('{repo}', repo)),
+        h('div', { className: 'ofm_callout' },
+          h('p', { className: 'ofm_note' }, t('eac.requestBodyNotice')),
+          bodyAcknowledged
+            ? h('p', { className: 'ofm_note', role: 'status' }, t('eac.requestBodyRecorded'))
+            : h(Button, { kind: 'ghost', onClick: acknowledgeBody }, t('eac.requestBodyAck')),
+          bodyAckFailed ? h('p', { className: 'ofm_note', role: 'alert' }, t('eac.requestBodySaveFailed')) : null),
         auth.authorized === true
           ? h('div', { className: 'ofm_row' },
             h('span', { className: 'ofm_note' }, t('eac.loggedIn').replace('{login}', auth.login !== '' && auth.login !== undefined ? auth.login : '—').replace('{when}', ago(auth.lastCheck, t.locale))),
@@ -5875,12 +7625,13 @@ window.__ModuleLoader__.load({
       }
       // Only the static fallback catalog carries a collection date. A live remote
       // probe reports a fetch timestamp instead, so it never claims a snapshot.
-      const catalogInfo = modelCatalog?.provider === channel.id ? modelCatalog.value : undefined
-      const liveCatalog = catalogInfo?.source === 'remote' ? catalogInfo : undefined
-      const snapshotDate = catalogInfo?.source === 'static-snapshot' ? catalogInfo.snapshotDate : undefined
-      // A catalog that predates provenance reporting cannot vouch for a price or
-      // a free quota, so Qoder keeps its claims to a reported source.
-      const catalogVerifiable = catalogInfo !== undefined || (channel.id !== 'qoder' && channel.id !== 'qodercn')
+      const catalogValue = modelCatalog?.provider === channel.id ? modelCatalog.value : undefined
+      const liveCatalog = catalogValue?.source === 'live' || catalogValue?.source === 'remote' ? catalogValue : undefined
+      const liveCatalogStamp = liveCatalog?.refreshedAt ?? liveCatalog?.fetchedAt
+      const liveCatalogTime = liveCatalogStamp === undefined ? '' : new Date(liveCatalogStamp).toLocaleString()
+      const snapshotDate = catalogValue?.source === 'static-snapshot' ? catalogValue.snapshotDate : undefined
+      const refreshSupported = catalogValue?.refreshSupported === true || (liveCatalog !== undefined && catalogValue?.refreshSupported !== false)
+      const catalogVerifiable = catalogValue !== undefined || (channel.id !== 'qoder' && channel.id !== 'qodercn')
       const freeBadgeAllowed = catalogVerifiable && snapshotDate === undefined
       const refreshCatalog = async () => {
         if (!rpc || busy !== '') return
@@ -6236,9 +7987,9 @@ window.__ModuleLoader__.load({
             stateText)),
         h('p', { className: 'ofm_note' }, display.note),
         snapshotDate ? h('p', { className: 'ofm_note', 'data-model-catalog': 'static-snapshot' },
-          t('chan.model.snapshot').replace('{date}', snapshotDate))
-          : liveCatalog ? h('p', { className: 'ofm_note', 'data-model-catalog': 'remote' },
-            t('chan.model.live').replace('{at}', ago(liveCatalog.fetchedAt, t.locale))) : null,
+          t('chan.model.snapshot').replace('{date}', snapshotDate)) : null,
+        liveCatalog ? h('p', { className: 'ofm_note', 'data-model-catalog': 'live' },
+          t('chan.model.live').replace('{time}', liveCatalogTime)) : null,
         h('div', { className: 'ofm_chanmeta' },
           h('span', null, `${t('chan.meta.accounts')} `, h('b', null, `${enabledCount}/${accountsCount}`)),
           h('span', null, `${t('chan.meta.models')} `, h('b', null, modelsTotal === 0 ? '—' : `${modelsTotal - modelsOff}/${modelsTotal}`)),
@@ -6392,7 +8143,10 @@ window.__ModuleLoader__.load({
                     }, t('chan.act.delete'))))
               }))) : null,
         open === 'models' ? h('div', { className: 'ofm_chanfold' },
-          catalogVerifiable ? h('div', { className: 'ofm_row' },
+          snapshotDate && !refreshSupported ? h('p', { className: 'ofm_note', role: 'status' }, t('chan.model.refreshUnavailable'))
+            : liveCatalog ? h('p', { className: 'ofm_note', role: 'status', 'data-model-catalog': 'live' }, t('chan.model.liveNote'))
+              : null,
+          refreshSupported ? h('div', { className: 'ofm_row' },
             h('button', {
               type: 'button', className: 'ofm_btn ghost', disabled: busy !== '' || !rpc,
               'aria-busy': busy === 'models:refresh' ? 'true' : undefined,
@@ -7145,7 +8899,12 @@ window.__ModuleLoader__.load({
                 h('span', { className: 'ofm_note' }, `${t('gw.models')} ${models.length}`),
                 h('span', { className: 'ofm_note' }, t('gw.portNote'))))),
         h(Section, { title: t('gw.relayTitle'), hint: t('gw.relayHint') },
-          relay === undefined ? h('div', { className: 'ofm_skel', style: { minHeight: 96 } })
+          /* `loadRelay` records a failed read as `null`, not `undefined` — an
+             older host without /chan-gateway used to crash the whole page on
+             `relay.relay`. Null means "the host does not expose it", which is a
+             sentence, not a skeleton and not a dereference. */
+          relay === null ? h('p', { className: 'ofm_note' }, t('gw.relayUnavailable'))
+            : relay === undefined ? h('div', { className: 'ofm_skel', style: { minHeight: 96 } })
             : h('div', { className: 'ofm_panel' },
               h('div', { className: 'ofm_row' },
                 h(Pill, { strong: true, tone: relay.relay?.running === true ? 'ok' : 'warn' }, relay.relay?.running === true ? t('gw.running') : t('gw.stopped')),
@@ -7854,7 +9613,7 @@ window.__ModuleLoader__.load({
           max: 100, value: used ?? 100 - remaining, 'aria-label': label,
         }),
         Number.isFinite(reset) ? h('span', { className: 'ofm_note' }, `${t('sub.resets')} `,
-          h('time', { dateTime: window.resetsAt }, new Date(reset).toLocaleString(t.locale === 'zh' ? 'zh-CN' : 'en-US'))) : null)
+          h('time', { dateTime: window.resetsAt }, new Date(reset).toLocaleString(t.locale === 'zh' ? 'zh-CN' : t.locale === 'ru' ? 'ru-RU' : 'en-US'))) : null)
     }
 
     function SubscriptionAccount({ t, account, busy, mutate }) {
@@ -7883,7 +9642,7 @@ window.__ModuleLoader__.load({
               ? `${quota.balance.amount} ${quota.balance.unit === 'credits' ? t('sub.credits') : quota.balance.unit ?? ''}`
               : t('sub.unknown')),
           Number.isFinite(checked) ? h('span', null, `${t('sub.checked')}: `,
-            h('time', { dateTime: quota.checkedAt }, new Date(checked).toLocaleString(t.locale === 'zh' ? 'zh-CN' : 'en-US'))) : null),
+            h('time', { dateTime: quota.checkedAt }, new Date(checked).toLocaleString(t.locale === 'zh' ? 'zh-CN' : t.locale === 'ru' ? 'ru-RU' : 'en-US'))) : null),
         quota.status === 'error' ? h('div', { className: 'ofm_callout ofm_error', role: 'alert' },
           h('b', null, t('sub.quotaFailed')), quota.error?.message ? h('span', null, quota.error.message) : null) : null,
         h('div', { className: 'ofm_subwindows' },
@@ -8014,6 +9773,29 @@ window.__ModuleLoader__.load({
       const saver = panel.data?.saver
       const local = panel.data?.local
       const savings = saver?.savings ?? null
+      // The URL and timeout are edited as a pair and committed on blur, so the
+      // inputs bind to a draft instead of the stored answer: posting per
+      // keystroke would save half a URL. The draft re-syncs whenever the host's
+      // answer changes, which keeps a second tab from leaving stale text behind.
+      const storedHeadroom = saver?.headroom ?? {}
+      const [headroomDraft, setHeadroomDraft] = useState({ url: '', timeoutMs: 3000 })
+      useEffect(() => {
+        setHeadroomDraft({ url: storedHeadroom.url ?? '', timeoutMs: storedHeadroom.timeoutMs ?? 3000 })
+      }, [storedHeadroom.url, storedHeadroom.timeoutMs])
+      const [probe, setProbe] = useState(null)
+      const [probing, setProbing] = useState(false)
+      const testHeadroom = async () => {
+        setProbing(true)
+        try {
+          // The URL on the form, not the stored one: the page is asking whether
+          // *this* address answers, and the stored value may not exist yet.
+          const answer = await post('/token-saver/headroom-test', { url: headroomDraft.url })
+          setProbe(answer)
+          showToast({ title: t('saver.headroomTest'), body: t('saver.headroomProbed'), holdMs: 2800 })
+        } catch (failure) {
+          setProbe({ ok: false, message: String(failure?.message ?? failure) })
+        } finally { setProbing(false) }
+      }
 
       const write = async (kind, action) => {
         setBusy(kind)
@@ -8104,6 +9886,51 @@ window.__ModuleLoader__.load({
                     onChange: () => { if (busy === '') saveSaver({ rtk: saver.rtk !== true }) },
                   })),
                 h('p', { className: 'ofm_note' }, t('saver.rtkSafety')))),
+            h(Section, { title: t('saver.headroomTitle'), hint: t('saver.headroomWhat') },
+              h('div', { className: 'ofm_panel ofm_rise' },
+                h('div', { className: 'ofm_row' },
+                  h(Switch, {
+                    checked: saver.headroom?.enabled === true, label: t('saver.headroom'), disabled: busy !== '',
+                    onChange: () => { if (busy === '') saveSaver({ headroom: { enabled: saver.headroom?.enabled !== true } }) },
+                  }),
+                  h('span', { className: 'ofm_pill' },
+                    h('span', { className: 'ofm_dot ' + (probe === null ? '' : probe.ok === true ? 'ok' : 'err') }),
+                    probing === true ? t('saver.headroomTesting')
+                      : probe === null ? t('saver.headroomUntested')
+                        : probe.ok === true ? t('saver.headroomOk') : t('saver.headroomFailed')),
+                  h(Button, { kind: 'ghost', disabled: busy !== '' || probing === true, onClick: testHeadroom }, t('saver.headroomTest'))),
+                probe !== null && typeof probe.message === 'string' && probe.message !== ''
+                  ? h('p', { className: 'ofm_note' }, probe.message)
+                  : null,
+                h('div', { className: 'ofm_duo' },
+                  h('div', { className: 'ofm_field' },
+                    h('span', null, t('saver.headroomUrl')),
+                    h('input', {
+                      className: 'ofm_input', placeholder: t('saver.headroomUrlPlaceholder'), value: headroomDraft.url,
+                      onChange: event => setHeadroomDraft(current => ({ ...current, url: event.target.value })),
+                      onBlur: () => {
+                        if (busy === '' && headroomDraft.url !== (saver.headroom?.url ?? '')) {
+                          saveSaver({ headroom: { url: headroomDraft.url } })
+                        }
+                      },
+                    })),
+                  h('div', { className: 'ofm_field' },
+                    h('span', null, t('saver.headroomTimeout')),
+                    h('input', {
+                      className: 'ofm_input', inputMode: 'numeric', value: String(headroomDraft.timeoutMs),
+                      onChange: event => setHeadroomDraft(current => ({ ...current, timeoutMs: Number(event.target.value.replace(/\D/g, '')) || 0 })),
+                      onBlur: () => {
+                        if (busy === '' && headroomDraft.timeoutMs !== (saver.headroom?.timeoutMs ?? 3000)) {
+                          saveSaver({ headroom: { timeoutMs: headroomDraft.timeoutMs } })
+                        }
+                      },
+                    }))),
+                h('div', { className: 'ofm_field' },
+                  h(Switch, {
+                    checked: saver.headroom?.compressUserMessages === true, label: t('saver.headroomUsers'), disabled: busy !== '',
+                    onChange: () => { if (busy === '') saveSaver({ headroom: { compressUserMessages: saver.headroom?.compressUserMessages !== true } }) },
+                  }),
+                  h('span', null, t('saver.headroomUsersHint'))))),
             h(Section, { title: t('saver.localTitle'), hint: t('saver.localHint') },
               h('div', { className: 'ofm_panel ofm_rise' },
                 h('div', { className: 'ofm_row' },
@@ -8565,11 +10392,11 @@ window.__ModuleLoader__.load({
     // The active page lives in localStorage so a reload — or the hot reload the
     // upgrader triggers — comes back to the page the user was reading.
     const TAB_KEY = 'ofm.tab'
-    // The replacement gateway does not run the feedback collector, and the old
-    // Beichen host is being retired. Keep the page implementation for a future
-    // self-hosted collector, but do not advertise an entry that can only fail:
-    // the server half still honours an explicit `settings.feedbackUrl`.
-    const FEEDBACK_ENABLED = false
+    // The collector now runs on the replacement gateway host and its
+    // certificate is pinned by the server half, so the page can be advertised
+    // again. Keep the switch: a build without a reachable collector should be
+    // able to hide the entry without deleting the implementation.
+    const FEEDBACK_ENABLED = true
     const TABS = ['free', 'eac', 'channels', 'aggregate', 'workspace', 'extensions', 'saver', 'routing', 'ledger', 'logs', 'gateway', 'upgrade']
     if (FEEDBACK_ENABLED) TABS.push('feedback')
     const WORKSPACE_CSS = `
@@ -9032,7 +10859,9 @@ window.__ModuleLoader__.load({
         return () => { document.removeEventListener?.('visibilitychange', update); observer?.disconnect() }
       }, [])
       const tabRefs = useRef({})
+      const groupRefs = useRef({})
       const [glider, setGlider] = useState({ left: 0, top: 0, width: 0, height: 0 })
+      const [groupGlider, setGroupGlider] = useState({ left: 0, top: 0, width: 0, height: 0 })
       const [catalogBusy, setCatalogBusy] = useState(false)
       const catalogPending = useRef(false)
       useEffect(() => {
@@ -9048,6 +10877,7 @@ window.__ModuleLoader__.load({
         window.addEventListener('resize', measure)
         return () => { observer?.disconnect(); window.removeEventListener('resize', measure) }
       }, [tab, t.locale])
+
 
       const runCatalog = async path => {
         if (catalogPending.current) return
@@ -9081,31 +10911,106 @@ window.__ModuleLoader__.load({
         ['upgrade', t('nav.tab.upgrade'), null],
         ...(FEEDBACK_ENABLED ? [['feedback', t('nav.tab.feedback'), null]] : []),
       ]
+      /* Five groups, each holding the pages a user reaches together. The first
+         group is the models themselves; the rest are the machinery behind them.
+         A group is drawn only when it has at least one visible page, so the
+         feedback switch never leaves an empty heading behind. */
+      const tabGroups = [
+        ['models', t('nav.group.models'), ['free', 'eac', 'workspace']],
+        ['channels', t('nav.group.channels'), ['channels', 'aggregate', 'extensions']],
+        ['tuning', t('nav.group.tuning'), ['saver', 'routing']],
+        ['ops', t('nav.group.ops'), ['ledger', 'logs', 'gateway', 'upgrade']],
+        ['about', t('nav.group.about'), ['feedback']],
+      ]
+      const tabCount = Object.fromEntries(tabs.map(([id, , num]) => [id, num]))
+      const tabLabel = Object.fromEntries(tabs.map(([id, label]) => [id, label]))
+      const groups = tabGroups
+        .map(([gid, title, ids]) => ({
+          gid, title,
+          items: ids.filter(id => TABS.includes(id) && tabLabel[id] !== undefined),
+        }))
+        .filter(group => group.items.length > 0)
+      const flatIds = groups.flatMap(group => group.items)
+      /* Two rows. The top row is the five groups; the bottom row is every page
+         of the group the user is in. `groupId` is its own piece of state, so
+         the top row can move independently of the page — it only follows `tab`
+         when the page itself lands in a different group. */
+      const groupOf = id => groups.find(entry => entry.items.includes(id)) ?? groups[0]
+      const [groupId, setGroupId] = useState(() => groupOf(tab).gid)
+      const activeGroup = groups.find(entry => entry.gid === groupId) ?? groupOf(tab)
+      useEffect(() => { setGroupId(groupOf(tab).gid) }, [tab])
+
+      /* Row 1's glider follows the selected group, not the page, so browsing a
+         group's pages leaves the top row still. */
+      useEffect(() => {
+        const measure = () => {
+          const node = groupRefs.current[groupId]
+          if (node) setGroupGlider({ left: node.offsetLeft, top: node.offsetTop, width: node.offsetWidth, height: node.offsetHeight })
+        }
+        measure()
+        const node = groupRefs.current[groupId]
+        const observer = typeof ResizeObserver === 'function' && node?.parentElement ? new ResizeObserver(measure) : null
+        if (observer) observer.observe(node.parentElement)
+        window.addEventListener('resize', measure)
+        return () => { observer?.disconnect(); window.removeEventListener('resize', measure) }
+      }, [groupId, t.locale])
+      const stripIds = activeGroup.items
+      const step = direction => {
+        const index = flatIds.indexOf(tab)
+        const next = flatIds[(index + direction + flatIds.length) % flatIds.length]
+        setTab(next)
+        tabRefs.current[next]?.focus?.()
+      }
       const nav = h('nav', { className: 'ofm_nav' },
         h('span', { className: 'ofm_navbrand' },
           h('span', { className: 'ofm_navmark', 'aria-hidden': 'true' },
             h('img', { src: BRAND_ICON, alt: '' })),
           t('title')),
-        h('div', { className: 'ofm_tabs', role: 'tablist', 'aria-label': t('title'), onKeyDown: event => {
-          const steps = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }
-          if (!Object.hasOwn(steps, event.key) && event.key !== 'Home' && event.key !== 'End') return
+        /* Row 1 — the groups. Selecting one only changes what row 2 lists; it
+           switches page too when the current page is not in that group, so a
+           click always lands somewhere instead of looking inert. */
+        h('div', { className: 'ofm_navgroups', role: 'tablist', 'aria-label': t('nav.menu'), onKeyDown: event => {
+          if (!['ArrowRight', 'ArrowLeft', 'Home', 'End'].includes(event.key)) return
           event.preventDefault()
-          const index = event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1
-            : (tabs.findIndex(([id]) => id === tab) + steps[event.key] + tabs.length) % tabs.length
-          setTab(tabs[index][0])
-          event.currentTarget.querySelectorAll('[role="tab"]')[index]?.focus()
+          const index = groups.findIndex(entry => entry.gid === activeGroup.gid)
+          const next = event.key === 'Home' ? groups[0] : event.key === 'End' ? groups.at(-1)
+            : groups[(index + (event.key === 'ArrowRight' ? 1 : -1) + groups.length) % groups.length]
+          setGroupId(next.gid)
+          if (!next.items.includes(tab)) setTab(next.items[0])
+          groupRefs.current[next.gid]?.focus?.()
+        } },
+          h('span', { className: 'ofm_groupglider', 'aria-hidden': 'true',
+            style: { transform: `translate(${groupGlider.left}px, ${groupGlider.top}px)`, width: `${groupGlider.width}px`, height: `${groupGlider.height}px` } }),
+          groups.map(group => h('button', {
+            key: group.gid, type: 'button', role: 'tab', className: 'ofm_navgroup',
+            'aria-selected': group.gid === activeGroup.gid ? 'true' : 'false',
+            'data-on': group.gid === activeGroup.gid ? 'true' : 'false',
+            'data-current': group.items.includes(tab) ? 'true' : 'false',
+            /* The pages this group lists, so a driver can find a page's group
+               without clicking through all five. */
+            'data-pages': group.items.join(','),
+            tabIndex: group.gid === activeGroup.gid ? 0 : -1,
+            ref: node => { groupRefs.current[group.gid] = node },
+            id: `ofm-group-${group.gid}`,
+            onClick: () => { setGroupId(group.gid); if (!group.items.includes(tab)) setTab(group.items[0]) },
+          }, group.title, h('span', { className: 'ofm_navgroupcount' }, String(group.items.length))))),
+        /* Row 2 — every page of the selected group, all of them, on one line. */
+        h('div', { className: 'ofm_tabs', role: 'tablist', 'aria-label': t('title'), onKeyDown: event => {
+          if (event.key === 'ArrowRight' || event.key === 'ArrowDown') { event.preventDefault(); return step(1) }
+          if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') { event.preventDefault(); return step(-1) }
+          if (event.key === 'Home') { event.preventDefault(); setTab(flatIds[0]); tabRefs.current[flatIds[0]]?.focus?.(); return }
+          if (event.key === 'End') { event.preventDefault(); setTab(flatIds.at(-1)); tabRefs.current[flatIds.at(-1)]?.focus?.() }
         } },
           h('span', { className: 'ofm_tabglider', 'aria-hidden': 'true',
             style: { transform: `translate(${glider.left}px, ${glider.top}px)`, width: `${glider.width}px`, height: `${glider.height}px` } }),
-          tabs.map(([id, label, num]) => h('button', {
+          stripIds.map(id => h('button', {
             key: id, type: 'button', role: 'tab', 'aria-selected': tab === id ? 'true' : 'false', className: 'ofm_tab', 'data-on': tab === id ? 'true' : 'false',
             tabIndex: tab === id ? 0 : -1,
             ref: node => { tabRefs.current[id] = node },
             id: `ofm-tab-${id}`, 'aria-controls': 'ofm-workspace',
             onClick: () => setTab(id),
-          }, label, num === null ? null : h('span', { className: 'ofm_tabnum' }, String(num))))),
-        h('div', { className: 'ofm_navtools' },
-          h(StarButton, { t })))
+          }, tabLabel[id], tabCount[id] === null || tabCount[id] === undefined ? null : h('span', { className: 'ofm_tabnum' }, String(tabCount[id]))))))
+
 
       const page = tab === 'workspace'
         ? h(WorkspacePage, { t, summary, section: workspaceSection, onSelect: setWorkspaceSection })        : tab === 'extensions'
@@ -10047,7 +11952,7 @@ window.__ModuleLoader__.load({
 
     function apply(ctx) {
       const t = ctx.locale.bind(NS)
-      ctx.effect(() => ctx.locale.register(NS, { zh: DICT.zh, en: DICT.en }), 'our-free-model: dictionaries')
+      ctx.effect(() => ctx.locale.register(NS, { zh: DICT.zh, en: DICT.en, ru: DICT.ru }), 'our-free-model: dictionaries')
 
       ctx.effect(() => {
         const style = document.createElement('style')
